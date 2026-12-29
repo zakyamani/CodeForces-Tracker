@@ -97,15 +97,11 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
             id="diagnostics-heading"
             className="text-lg font-semibold tracking-tight text-ink-primary"
           >
-            Supplemental Diagnostics &amp; Catalog Cache
+            Diagnostics
           </h2>
-          <p className="mt-0.5 text-xs text-ink-secondary">
-            WA test-case distribution, contest solve speed, and coverage gaps in{" "}
-            {diag ? `[${diag.rating_base}, ${diag.rating_max}]` : "your target band"}.
-          </p>
           {diag && (
-            <p className="mt-1.5 font-mono text-xs tabular-nums text-ink-muted">
-              Catalog: {diag.catalog_count.toLocaleString()} problems · Last sync:{" "}
+            <p className="mt-1 font-mono text-xs tabular-nums text-ink-muted">
+              {diag.catalog_count.toLocaleString()} problems cached ·{" "}
               {formatSyncTime(diag.last_catalog_synced_at)}
             </p>
           )}
@@ -222,9 +218,6 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
               <h3 className="text-sm font-semibold text-ink-primary">
                 Contest Solve Speed
               </h3>
-              <span className="font-mono text-[11px] text-ink-muted">
-                Excludes PRACTICE
-              </span>
             </div>
 
             {diag.solve_speed_by_band.length === 0 ? (
@@ -264,7 +257,7 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
 
             {diag.catalog_count === 0 ? (
               <p className="rounded-md border border-dashed border-border-subtle bg-canvas px-3 py-4 text-xs text-ink-muted">
-                Click Sync Catalog above to cache the Codeforces problemset (24h TTL) and detect blind spots.
+                Click Sync Catalog above to load problemset data.
               </p>
             ) : diag.coverage_gaps.length === 0 ? (
               <p className="rounded-md border border-dashed border-border-subtle bg-canvas px-3 py-4 text-xs text-ink-muted">

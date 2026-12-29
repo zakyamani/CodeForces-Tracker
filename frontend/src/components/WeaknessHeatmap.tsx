@@ -309,17 +309,11 @@ export function WeaknessHeatmap({
               id="weakness-heatmap-heading"
               className="text-xl font-semibold tracking-tight text-ink-primary"
             >
-              Submission-Based Weakness Heatmap
+              Weakness Heatmap
             </h2>
-            <p className="mt-1 text-sm text-ink-secondary">
-              Built from pre-AC submissions (WA, TLE, RE, MLE, solved) with Empirical Bayes
-              smoothing (alpha = {data ? data.alpha : 2}) and per-problem error cap.
-            </p>
             {data && (
-              <p className="mt-2 font-mono text-xs tabular-nums text-ink-muted">
-                Unique problems: {data.total_solved_unique} / {data.total_attempted_unique}{" "}
-                solved · Prior U0={(data.prior_unsolved_rate * 100).toFixed(0)}%, E0=
-                {(data.prior_error_score * 100).toFixed(0)}%
+              <p className="mt-1 font-mono text-xs tabular-nums text-ink-muted">
+                {data.total_solved_unique} / {data.total_attempted_unique} solved
               </p>
             )}
           </div>
@@ -524,35 +518,35 @@ export function WeaknessHeatmap({
                   aria-hidden="true"
                   className="h-2.5 w-2.5 rounded-sm border border-red-500 bg-red-950"
                 />
-                <span>Weak (&ge;30)</span>
+                <span>Weak</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
                   className="h-2.5 w-2.5 rounded-sm border border-amber-500 bg-amber-950"
                 />
-                <span>Needs Work (18-29)</span>
+                <span>Needs Work</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
                   className="h-2.5 w-2.5 rounded-sm border border-border-strong bg-surface-elevated"
                 />
-                <span>Average (10-17)</span>
+                <span>Average</span>
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span
                   aria-hidden="true"
                   className="h-2.5 w-2.5 rounded-sm border border-emerald-500 bg-emerald-950"
                 />
-                <span>Strong (&lt;10)</span>
+                <span>Strong</span>
               </span>
               <span className="inline-flex items-center gap-1.5 text-ink-muted">
                 <span
                   aria-hidden="true"
                   className="h-2.5 w-2.5 rounded-sm border border-dashed border-ink-secondary bg-canvas"
                 />
-                <span>Low sample (&lt;3)</span>
+                <span>Low sample</span>
               </span>
             </div>
 
@@ -727,7 +721,7 @@ export function WeaknessHeatmap({
                 </span>
               </div>
               <div className="rounded-md border border-border-subtle bg-canvas p-3">
-                <span className="block text-[11px] text-ink-muted">Smoothed Error</span>
+                <span className="block text-[11px] text-ink-muted">Error Rate</span>
                 <span className="mt-1 block text-lg font-semibold text-ink-primary">
                   {(selectedCell.smoothed_error * 100).toFixed(1)}%
                 </span>
@@ -738,10 +732,7 @@ export function WeaknessHeatmap({
             {detail && (
               <div className="mt-4 rounded-md border border-border-subtle bg-canvas p-3">
                 <div className="mb-2 flex items-center justify-between text-xs font-semibold text-ink-secondary">
-                  <span>Verdict Proportions</span>
-                  <span className="font-mono text-[11px] font-normal text-ink-muted">
-                    pre-AC
-                  </span>
+                  <span>Verdicts</span>
                 </div>
                 {verdictTotal > 0 ? (
                   <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-elevated">

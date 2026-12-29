@@ -509,12 +509,10 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
               </h3>
               <p className="mt-0.5 text-xs text-ink-secondary">
                 {hintsUsed === 0
-                  ? "All hints are hidden. Press H for next hint or Shift+H for solution outline."
+                  ? "Hidden by default (H: hint, Shift+H: outline)."
                   : usedSolutionOutline
-                    ? `Hints revealed: ${hintsUsed} (Solution Outline opened, effective score capped at 1)`
-                    : hintsUsed >= 2
-                      ? `Hints revealed: ${hintsUsed} (effective score capped at 2)`
-                      : "Hints revealed: 1 (effective score capped at 3)"}
+                    ? `${hintsUsed} revealed (solution outline opened)`
+                    : `${hintsUsed} revealed`}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -773,7 +771,7 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
                 {effectiveQualityPreview !== null &&
                   effectiveQualityPreview !== qualityRaw && (
                     <span className="font-mono text-amber-300">
-                      (Hint penalty active: q_eff = {effectiveQualityPreview})
+                      (adjusted for hints: {effectiveQualityPreview})
                     </span>
                   )}
               </p>

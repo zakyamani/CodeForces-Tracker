@@ -263,9 +263,6 @@ export function DailyQueue({
                 Shortcuts (?)
               </button>
             </div>
-            <p className="mt-1 text-sm text-ink-secondary">
-              Due problems ordered by overdue days, lapses, and rating fit.
-            </p>
 
             {queue && (
               <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums">
@@ -373,16 +370,14 @@ export function DailyQueue({
           className="rounded-lg border border-accent/40 bg-accent-soft p-4 text-sm text-green-200"
         >
           <p>
-            Review for <span className="font-mono font-semibold">{lastReview.item.code}</span>{" "}
-            saved (q_eff = {lastReview.quality_eff}, new interval{" "}
-            {lastReview.new_interval_days} days, next due{" "}
-            {formatDueDate(lastReview.next_due_at)}).
+            Review saved for <span className="font-mono font-semibold">{lastReview.item.code}</span>{" "}
+            (next due {formatDueDate(lastReview.next_due_at)}, +{lastReview.new_interval_days}d).
           </p>
 
           {lastReview.suggest_mastered && promotedCode !== lastReview.item.code && (
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <span className="text-xs text-green-100">
-                This problem qualifies for Mastered (rep &ge; 4, interval &ge; 45 days, full code q &ge; 4).
+                Ready to promote to Mastered.
               </span>
               <button
                 type="button"

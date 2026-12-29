@@ -181,9 +181,6 @@ export function ProblemList({
           >
             Saved Problems
           </h2>
-          <p className="mt-0.5 text-sm text-ink-secondary">
-            Ordered by most recently added.
-          </p>
         </div>
         {!loading && !error && (
           <span className="font-mono text-xs tabular-nums text-ink-muted">

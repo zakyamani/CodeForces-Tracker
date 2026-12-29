@@ -140,11 +140,8 @@ export function RecommendTab({
             id="recommend-heading"
             className="text-xl font-semibold tracking-tight text-ink-primary"
           >
-            Explainable Recommendations
+            Recommendations
           </h2>
-          <p className="mt-1 text-sm text-ink-secondary">
-            Driven by your submission weakness scores (W_sub). Tags stay hidden by default to avoid spoilers.
-          </p>
         </div>
 
         <button
