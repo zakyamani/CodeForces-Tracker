@@ -284,9 +284,18 @@ export function App() {
           {/* Minimal single-row utility bar */}
           <div className="flex flex-col gap-2.5 py-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex items-center gap-3">
-              <h1 className="text-sm font-semibold tracking-tight text-ink-primary">
-                CF Upsolve
-              </h1>
+              <div className="flex items-center gap-2">
+                <img
+                  src="/logo.svg"
+                  alt=""
+                  width={22}
+                  height={22}
+                  className="h-[22px] w-[22px] shrink-0"
+                />
+                <h1 className="text-sm font-semibold tracking-tight text-ink-primary">
+                  CF Upsolve
+                </h1>
+              </div>
               <span className="text-border-strong" aria-hidden="true">
                 /
               </span>
