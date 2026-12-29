@@ -240,16 +240,16 @@ export function WeaknessHeatmap({
 
   return (
     <section aria-labelledby="weakness-heatmap-heading" className="space-y-5">
-      <div className="rounded-lg border border-border-subtle bg-surface p-4 sm:p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+      <div className="border-b border-border-subtle pb-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <h2
               id="weakness-heatmap-heading"
-              className="text-base font-semibold tracking-tight text-ink-primary"
+              className="text-xl font-semibold tracking-tight text-ink-primary"
             >
               Submission-Based Weakness Heatmap
             </h2>
-            <p className="mt-0.5 text-sm text-ink-secondary">
+            <p className="mt-1 text-sm text-ink-secondary">
               Built from pre-AC submissions (WA, TLE, RE, MLE, solved) with Empirical Bayes
               smoothing (alpha = {data ? data.alpha : 2}) and per-problem error cap.
             </p>

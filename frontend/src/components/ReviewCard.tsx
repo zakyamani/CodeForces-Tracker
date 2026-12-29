@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ApiError, fetchIntervalPreviews, submitReview } from "../api";
+import { ApiError, fetchIntervalPreviews, submitReview, updateItem } from "../api";
 import {
   HINT_TYPE_LABELS,
   QUALITY_OPTIONS,
@@ -20,6 +20,7 @@ import {
   type ReviewCardPhase,
   type ReviewMode,
   type ReviewResult,
+  type RootCause,
 } from "../types";
 import { HintEditor } from "./HintEditor";
 
@@ -42,6 +43,7 @@ interface ReviewCardProps {
   onPhaseChange: (phase: ReviewCardPhase) => void;
   onReviewed: (result: ReviewResult) => Promise<void> | void;
   onHintsUpdated: (itemId: number, hints: ProblemHint[]) => void;
+  onItemUpdated?: () => Promise<void> | void;
 }
 
 function previewEffectiveQuality(
@@ -70,12 +72,21 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
       onPhaseChange,
       onReviewed,
       onHintsUpdated,
+      onItemUpdated,
     },
     ref
   ) {
     const [revealedIds, setRevealedIds] = useState<number[]>([]);
     const [confirmOutline, setConfirmOutline] = useState(false);
     const [showHintEditor, setShowHintEditor] = useState(false);
+    const [showPostMortemEditor, setShowPostMortemEditor] = useState(false);
+    const [editRootCause, setEditRootCause] = useState<RootCause | "">(
+      item.root_cause ?? ""
+    );
+    const [editPitfallNote, setEditPitfallNote] = useState(item.pitfall_note ?? "");
+    const [savingPostMortem, setSavingPostMortem] = useState(false);
+    const [postMortemError, setPostMortemError] = useState<string | null>(null);
+    const [postMortemSavedMsg, setPostMortemSavedMsg] = useState<string | null>(null);
     const [reviewMode, setReviewMode] = useState<ReviewMode>("mental");
     const [qualityRaw, setQualityRaw] = useState<number | null>(null);
     const [solveMinutes, setSolveMinutes] = useState("");
@@ -87,6 +98,12 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
 
     const cardRef = useRef<HTMLElement | null>(null);
     const notesRef = useRef<HTMLInputElement | null>(null);
+    const rootCauseRef = useRef<HTMLSelectElement | null>(null);
+
+    useEffect(() => {
+      setEditRootCause(item.root_cause ?? "");
+      setEditPitfallNote(item.pitfall_note ?? "");
+    }, [item.id, item.root_cause, item.pitfall_note]);
 
     const hintsUsed = revealedIds.length;
     const usedSolutionOutline = useMemo(() => {
@@ -237,12 +254,22 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
           }
         },
         focusNotes: () => {
-          notesRef.current?.focus();
+          setPostMortemError(null);
+          setPostMortemSavedMsg(null);
+          setShowPostMortemEditor(true);
+          window.setTimeout(() => {
+            rootCauseRef.current?.focus();
+          }, 0);
         },
         openProblem: () => {
           window.open(item.url, "_blank", "noopener,noreferrer");
         },
         cancelTransient: () => {
+          if (showPostMortemEditor) {
+            setShowPostMortemEditor(false);
+            setPostMortemError(null);
+            return true;
+          }
           if (confirmOutline) {
             setConfirmOutline(false);
             return true;
@@ -263,8 +290,30 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
         doSubmit,
         item.url,
         confirmOutline,
+        showPostMortemEditor,
       ]
     );
+
+    async function handleSavePostMortem() {
+      setSavingPostMortem(true);
+      setPostMortemError(null);
+      setPostMortemSavedMsg(null);
+      try {
+        await updateItem(item.id, {
+          root_cause: editRootCause === "" ? null : editRootCause,
+          pitfall_note: editPitfallNote.trim(),
+        });
+        setPostMortemSavedMsg("Post-mortem saved.");
+        setShowPostMortemEditor(false);
+        await onItemUpdated?.();
+      } catch (err) {
+        setPostMortemError(
+          err instanceof ApiError ? err.message : "Failed to save post-mortem."
+        );
+      } finally {
+        setSavingPostMortem(false);
+      }
+    }
 
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
       event.preventDefault();
@@ -285,7 +334,7 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
         }}
         data-active={isActive ? "true" : "false"}
         data-phase={isActive ? phase : "idle"}
-        className={`rounded-lg border bg-surface p-5 transition-colors sm:p-6 ${
+        className={`rounded-xl border bg-surface p-5 transition-colors sm:p-6 ${
           isActive ? "border-accent" : "border-border-subtle hover:border-border-strong"
         }`}
       >
@@ -359,10 +408,95 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
           </div>
         </div>
 
-        {item.pitfall_note && (
+        {item.pitfall_note && !showPostMortemEditor && (
           <div className="mt-4 rounded-md border border-border-subtle bg-canvas px-3.5 py-2.5 text-sm text-ink-secondary">
             <span className="font-medium text-ink-primary">Pitfall note: </span>
             {item.pitfall_note}
+          </div>
+        )}
+
+        {postMortemSavedMsg && !showPostMortemEditor && (
+          <p role="status" className="mt-3 text-xs text-accent-hover">
+            {postMortemSavedMsg}
+          </p>
+        )}
+
+        {showPostMortemEditor && (
+          <div className="mt-4 space-y-3 rounded-md border border-accent/40 bg-canvas p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-accent-hover">
+                Edit Post-Mortem (E)
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPostMortemEditor(false);
+                  setPostMortemError(null);
+                }}
+                className="min-h-8 rounded border border-border-strong bg-surface-elevated px-2.5 py-1 text-xs text-ink-secondary hover:text-ink-primary"
+              >
+                Cancel (Esc)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[220px_1fr]">
+              <div>
+                <label
+                  htmlFor={`pm-root-cause-${item.id}`}
+                  className="mb-1 block text-xs font-medium text-ink-secondary"
+                >
+                  Root Cause
+                </label>
+                <select
+                  ref={rootCauseRef}
+                  id={`pm-root-cause-${item.id}`}
+                  value={editRootCause}
+                  onChange={(e) => setEditRootCause(e.target.value as RootCause | "")}
+                  disabled={savingPostMortem}
+                  className="min-h-11 w-full rounded-md border border-border-strong bg-surface-elevated px-3 py-2 text-xs text-ink-primary"
+                >
+                  <option value="">Not specified</option>
+                  {(Object.keys(ROOT_CAUSE_LABELS) as RootCause[]).map((rc) => (
+                    <option key={rc} value={rc}>
+                      {ROOT_CAUSE_LABELS[rc]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor={`pm-pitfall-${item.id}`}
+                  className="mb-1 block text-xs font-medium text-ink-secondary"
+                >
+                  Pitfall Note
+                </label>
+                <textarea
+                  id={`pm-pitfall-${item.id}`}
+                  rows={2}
+                  value={editPitfallNote}
+                  onChange={(e) => setEditPitfallNote(e.target.value)}
+                  disabled={savingPostMortem}
+                  placeholder="Key trap, edge case, or invariant you missed."
+                  className="w-full rounded-md border border-border-strong bg-surface-elevated px-3 py-2 text-xs text-ink-primary placeholder:text-ink-muted"
+                />
+              </div>
+            </div>
+
+            {postMortemError && (
+              <p role="alert" className="text-xs text-red-300">
+                {postMortemError}
+              </p>
+            )}
+
+            <button
+              type="button"
+              disabled={savingPostMortem}
+              onClick={() => void handleSavePostMortem()}
+              className="min-h-11 rounded-md bg-accent px-4 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-60 sm:min-h-9"
+            >
+              {savingPostMortem ? "Saving..." : "Save Post-Mortem"}
+            </button>
           </div>
         )}
 
@@ -383,13 +517,26 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
                       : "Hints revealed: 1 (effective score capped at 3)"}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowHintEditor((prev) => !prev)}
-              className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink-primary sm:min-h-9"
-            >
-              {showHintEditor ? "Close Hint Editor" : "Add / Edit Hints"}
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPostMortemError(null);
+                  setPostMortemSavedMsg(null);
+                  setShowPostMortemEditor((prev) => !prev);
+                }}
+                className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink-primary sm:min-h-9"
+              >
+                {showPostMortemEditor ? "Close Post-Mortem" : "Edit Post-Mortem (E)"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHintEditor((prev) => !prev)}
+                className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:text-ink-primary sm:min-h-9"
+              >
+                {showHintEditor ? "Close Hint Editor" : "Add / Edit Hints"}
+              </button>
+            </div>
           </div>
 
           {confirmOutline && (
@@ -662,7 +809,7 @@ export const ReviewCard = forwardRef<ReviewCardHandle, ReviewCardProps>(
                 className="mb-1.5 block text-sm font-medium text-ink-primary"
               >
                 Review Notes{" "}
-                <span className="font-normal text-ink-muted">(E, optional)</span>
+                <span className="font-normal text-ink-muted">(optional)</span>
               </label>
               <input
                 ref={notesRef}

@@ -194,6 +194,27 @@ export async function syncCatalog(force = false): Promise<CatalogSyncResult> {
   return response.json() as Promise<CatalogSyncResult>;
 }
 
+export async function backfillDiagnostics(
+  handle?: string
+): Promise<{
+  handle: string;
+  fetched_submissions: number;
+  updated_submissions: number;
+}> {
+  const query = handle?.trim() ? `?handle=${encodeURIComponent(handle.trim())}` : "";
+  const response = await fetch(`${API_BASE}/sync/backfill-diagnostics${query}`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<{
+    handle: string;
+    fetched_submissions: number;
+    updated_submissions: number;
+  }>;
+}
+
 export async function fetchDiagnostics(
   windowDays: number | null = null
 ): Promise<DiagnosticsResponse> {

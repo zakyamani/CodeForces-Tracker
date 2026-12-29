@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, actOnRecommendation } from "../api";
 import {
   RECOMMENDATION_MODE_LABELS,
@@ -29,6 +29,17 @@ function modeBadgeClass(mode: RecommendationMode): string {
   return "border-accent/40 bg-accent-soft text-accent-hover";
 }
 
+function defaultTimerSeconds(mode: RecommendationMode): number {
+  return mode === "speed_drill" ? 20 * 60 : 30 * 60;
+}
+
+function formatTimer(seconds: number): string {
+  const clamped = Math.max(0, seconds);
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 export function RecommendTab({
   recs,
   generating,
@@ -42,6 +53,41 @@ export function RecommendTab({
   const [skipReason, setSkipReason] = useState("too_busy");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [timerRecId, setTimerRecId] = useState<number | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(false);
+
+  useEffect(() => {
+    if (timerRecId === null || !timerRunning || secondsLeft <= 0) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [timerRecId, timerRunning, secondsLeft]);
+
+  function handleStartTimer(rec: RecommendationItem) {
+    setTimerRecId(rec.id);
+    setSecondsLeft(defaultTimerSeconds(rec.mode));
+    setTimerRunning(true);
+  }
+
+  function handleToggleTimerPause() {
+    setTimerRunning((prev) => !prev);
+  }
+
+  function handleStopTimer() {
+    setTimerRecId(null);
+    setTimerRunning(false);
+    setSecondsLeft(0);
+  }
 
   function toggleTags(recId: number) {
     setRevealedTagIds((prev) =>
@@ -87,16 +133,16 @@ export function RecommendTab({
   const items = recs?.items ?? [];
 
   return (
-    <section aria-labelledby="recommend-heading" className="space-y-5">
-      <div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+    <section aria-labelledby="recommend-heading" className="space-y-6">
+      <div className="flex flex-col gap-3 border-b border-border-subtle pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2
             id="recommend-heading"
-            className="text-base font-semibold tracking-tight text-ink-primary"
+            className="text-xl font-semibold tracking-tight text-ink-primary"
           >
             Explainable Recommendations
           </h2>
-          <p className="mt-0.5 text-sm text-ink-secondary">
+          <p className="mt-1 text-sm text-ink-secondary">
             Driven by your submission weakness scores (W_sub). Tags stay hidden by default to avoid spoilers.
           </p>
         </div>
@@ -105,7 +151,7 @@ export function RecommendTab({
           type="button"
           disabled={generating || (recs !== null && recs.catalog_count === 0)}
           onClick={() => void onGenerate()}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-md bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-60"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-md bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-60 sm:min-h-9"
         >
           {generating ? "Generating..." : "Generate 4-Slot Plan"}
         </button>
@@ -168,7 +214,7 @@ export function RecommendTab({
             return (
               <article
                 key={rec.id}
-                className="rounded-lg border border-border-subtle bg-surface p-4 transition-colors hover:border-border-strong sm:p-5"
+                className="rounded-xl border border-border-subtle bg-surface p-4 transition-colors hover:border-border-strong sm:p-5"
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex min-w-0 items-start gap-3.5">
@@ -243,6 +289,46 @@ export function RecommendTab({
                 )}
 
                 <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3">
+                  {timerRecId === rec.id ? (
+                    <div
+                      role="timer"
+                      aria-live="off"
+                      className="flex flex-wrap items-center gap-1.5 rounded-md border border-accent/50 bg-accent-soft px-2.5 py-1"
+                    >
+                      <span
+                        className={`font-mono text-xs font-semibold tabular-nums ${
+                          secondsLeft === 0 ? "text-amber-200" : "text-accent-hover"
+                        }`}
+                      >
+                        {secondsLeft === 0 ? "Time up (00:00)" : formatTimer(secondsLeft)}
+                      </span>
+                      {secondsLeft > 0 && (
+                        <button
+                          type="button"
+                          onClick={handleToggleTimerPause}
+                          className="min-h-8 rounded border border-accent/40 bg-canvas px-2 py-0.5 text-xs font-medium text-ink-primary hover:border-accent"
+                        >
+                          {timerRunning ? "Pause" : "Resume"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleStopTimer}
+                        className="min-h-8 rounded border border-border-strong bg-surface-elevated px-2 py-0.5 text-xs font-medium text-ink-secondary hover:text-ink-primary"
+                      >
+                        Stop
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleStartTimer(rec)}
+                      className="min-h-11 rounded-md border border-accent/50 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-hover hover:bg-accent hover:text-accent-ink sm:min-h-9"
+                    >
+                      Start ({rec.mode === "speed_drill" ? "20m" : "30m"})
+                    </button>
+                  )}
+
                   {rec.status === "accepted" ? (
                     <span className="rounded-md border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs font-semibold text-accent-hover">
                       In Upsolve Queue

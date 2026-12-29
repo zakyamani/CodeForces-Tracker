@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from .catalog import compute_diagnostics, sync_catalog
-from .cf_sync import CodeforcesClient, SyncError, sync_handle
+from .cf_sync import CodeforcesClient, SyncError, backfill_submission_diagnostics, sync_handle
 from .companion import CompanionEventHub, CompanionListenerManager
 from .db import get_connection, init_db
 from .recommender import (
@@ -2114,6 +2114,20 @@ def sync_codeforces(
             updated_ratings=summary.updated_ratings,
             newly_ac_count=summary.newly_ac_count,
         )
+    except SyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@app.post("/sync/backfill-diagnostics")
+def post_backfill_diagnostics(
+    handle: str | None = Query(default=None),
+    cf_client: CodeforcesClient = Depends(get_cf_client),
+) -> dict[str, object]:
+    conn = get_connection()
+    try:
+        return backfill_submission_diagnostics(conn, handle=handle, cf_client=cf_client)
     except SyncError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     finally:

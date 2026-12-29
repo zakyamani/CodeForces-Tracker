@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, fetchDiagnostics, syncCatalog } from "../api";
+import { ApiError, backfillDiagnostics, fetchDiagnostics, syncCatalog } from "../api";
 import { RATING_BAND_LABELS, type DiagnosticsResponse } from "../types";
 
 interface DiagnosticsPanelsProps {
@@ -24,6 +24,7 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [backfilling, setBackfilling] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
 
   const loadDiagnostics = useCallback(async () => {
@@ -63,18 +64,38 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
     }
   }
 
+  async function handleBackfillDiagnostics() {
+    setBackfilling(true);
+    setSyncMessage(null);
+    setError(null);
+    try {
+      const res = await backfillDiagnostics();
+      setSyncMessage(
+        `Backfilled ${res.updated_submissions} of ${res.fetched_submissions} checked submissions for ${res.handle}.`
+      );
+      await loadDiagnostics();
+      await onCatalogSynced?.();
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Failed to backfill submission diagnostics."
+      );
+    } finally {
+      setBackfilling(false);
+    }
+  }
+
   const maxWaBucket =
     diag?.passed_test_buckets.reduce((m, b) => Math.max(m, b.count), 1) ?? 1;
   const maxGap =
     diag?.coverage_gaps.reduce((m, g) => Math.max(m, g.coverage_gap), 0.01) ?? 0.01;
 
   return (
-    <section aria-labelledby="diagnostics-heading" className="mt-6 space-y-5">
-      <div className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+    <section aria-labelledby="diagnostics-heading" className="mt-8 space-y-5">
+      <div className="flex flex-col gap-3 border-b border-border-subtle pb-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <h2
             id="diagnostics-heading"
-            className="text-base font-semibold tracking-tight text-ink-primary"
+            className="text-lg font-semibold tracking-tight text-ink-primary"
           >
             Supplemental Diagnostics &amp; Catalog Cache
           </h2>
@@ -90,20 +111,40 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
           )}
         </div>
 
-        <button
-          type="button"
-          disabled={syncing}
-          onClick={() => void handleSyncCatalog()}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md border border-accent/50 bg-accent-soft px-4 py-2 text-xs font-semibold text-accent-hover transition-colors hover:bg-accent hover:text-accent-ink disabled:opacity-60"
-        >
-          {syncing && (
-            <span
-              aria-hidden="true"
-              className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-            />
-          )}
-          <span>{syncing ? "Syncing Catalog..." : "Sync Catalog"}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {diag &&
+            (diag.wa_with_test_count === 0 || diag.solve_speed_by_band.length === 0) && (
+              <button
+                type="button"
+                disabled={backfilling || syncing}
+                onClick={() => void handleBackfillDiagnostics()}
+                className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md border border-border-strong bg-surface-elevated px-4 py-2 text-xs font-semibold text-ink-primary transition-colors hover:border-accent hover:text-accent-hover disabled:opacity-60"
+              >
+                {backfilling && (
+                  <span
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+                  />
+                )}
+                <span>{backfilling ? "Backfilling..." : "Backfill Diagnostics"}</span>
+              </button>
+            )}
+
+          <button
+            type="button"
+            disabled={syncing || backfilling}
+            onClick={() => void handleSyncCatalog()}
+            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md border border-accent/50 bg-accent-soft px-4 py-2 text-xs font-semibold text-accent-hover transition-colors hover:bg-accent hover:text-accent-ink disabled:opacity-60"
+          >
+            {syncing && (
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+              />
+            )}
+            <span>{syncing ? "Syncing Catalog..." : "Sync Catalog"}</span>
+          </button>
+        </div>
       </div>
 
       {syncMessage && (
@@ -145,7 +186,7 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
 
             {diag.wa_with_test_count === 0 ? (
               <p className="rounded-md border border-dashed border-border-subtle bg-canvas px-3 py-4 text-xs text-ink-muted">
-                No `passedTestCount` data recorded yet. Run Sync Now on newly synced submissions to populate this breakdown.
+                No passed test count data recorded yet. Click Backfill Diagnostics or run Sync Now to populate this breakdown.
               </p>
             ) : (
               <ul className="space-y-2.5">
@@ -188,7 +229,7 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
 
             {diag.solve_speed_by_band.length === 0 ? (
               <p className="rounded-md border border-dashed border-border-subtle bg-canvas px-3 py-4 text-xs text-ink-muted">
-                No contest `relativeTimeSeconds` data recorded yet. Run Sync Now to capture live contest timing.
+                No contest solve time data recorded yet. Click Backfill Diagnostics or run Sync Now to capture contest timing.
               </p>
             ) : (
               <ul className="space-y-2">
@@ -223,7 +264,7 @@ export function DiagnosticsPanels({ onCatalogSynced }: DiagnosticsPanelsProps) {
 
             {diag.catalog_count === 0 ? (
               <p className="rounded-md border border-dashed border-border-subtle bg-canvas px-3 py-4 text-xs text-ink-muted">
-                Click Sync Catalog above to cache Codeforces `problemset.problems` (24h TTL) and detect blind spots.
+                Click Sync Catalog above to cache the Codeforces problemset (24h TTL) and detect blind spots.
               </p>
             ) : diag.coverage_gaps.length === 0 ? (
               <p className="rounded-md border border-dashed border-border-subtle bg-canvas px-3 py-4 text-xs text-ink-muted">

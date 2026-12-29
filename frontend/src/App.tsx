@@ -279,72 +279,139 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink-primary">
-      <header className="border-b border-border-subtle bg-surface">
-        <div className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 lg:flex-row lg:items-start lg:justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-3 lg:flex-col lg:items-start lg:gap-2">
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-ink-primary">
-                CF Upsolve Tracker
-              </h1>
-              <p className="text-xs text-ink-secondary">
-                Local upsolving logbook for daily Codeforces practice
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div
-                aria-live="polite"
-                className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-surface-elevated px-3 py-1.5 font-mono text-xs text-ink-secondary"
-              >
+      <header className="sticky top-0 z-30 border-b border-border-subtle bg-surface/95 backdrop-blur-sm">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          {/* Top utility row */}
+          <div className="flex flex-col gap-3 py-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
                 <span
                   aria-hidden="true"
-                  className={`h-2 w-2 rounded-full ${
-                    connection === "connected"
-                      ? "bg-accent"
-                      : connection === "checking"
-                        ? "bg-amber-400"
-                        : "bg-red-400"
-                  }`}
-                />
-                <span>
-                  {connection === "connected"
-                    ? "SQLite connected"
-                    : connection === "checking"
-                      ? "Checking API..."
-                      : "API offline"}
-                </span>
-              </div>
-
-              {companionStatus && (
-                <div
-                  title={
-                    companionStatus.running
-                      ? `Competitive Companion listener active on 127.0.0.1:${companionStatus.port}`
-                      : companionStatus.last_error || "Competitive Companion listener stopped"
-                  }
-                  className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-surface-elevated px-3 py-1.5 font-mono text-xs text-ink-secondary"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-accent/40 bg-accent-soft font-mono text-xs font-bold tracking-tight text-accent-hover"
                 >
-                  <span
-                    aria-hidden="true"
-                    className={`h-2 w-2 rounded-full ${
-                      companionStatus.running ? "bg-accent" : "bg-ink-muted"
-                    }`}
-                  />
-                  <span>
-                    {companionStatus.running
-                      ? `Companion :${companionStatus.port}`
-                      : "Companion off"}
-                  </span>
+                  CF
+                </span>
+                <div>
+                  <h1 className="text-sm font-semibold tracking-tight text-ink-primary sm:text-base">
+                    CF Upsolve Tracker
+                  </h1>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-ink-muted">
+                    <span className="inline-flex items-center gap-1.5" aria-live="polite">
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          connection === "connected"
+                            ? "bg-accent"
+                            : connection === "checking"
+                              ? "bg-amber-400"
+                              : "bg-red-400"
+                        }`}
+                      />
+                      <span>
+                        {connection === "connected"
+                          ? "SQLite connected"
+                          : connection === "checking"
+                            ? "Checking API..."
+                            : "API offline"}
+                      </span>
+                    </span>
+
+                    {companionStatus && (
+                      <span
+                        title={
+                          companionStatus.running
+                            ? `Competitive Companion listener active on 127.0.0.1:${companionStatus.port}`
+                            : companionStatus.last_error ||
+                              "Competitive Companion listener stopped"
+                        }
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            companionStatus.running ? "bg-accent" : "bg-ink-muted"
+                          }`}
+                        />
+                        <span>
+                          {companionStatus.running
+                            ? `Companion :${companionStatus.port}`
+                            : "Companion off"}
+                        </span>
+                      </span>
+                    )}
+                  </div>
                 </div>
-              )}
+              </div>
             </div>
+
+            <SyncBar syncState={syncState} onSynced={handleSynced} />
           </div>
 
-          <SyncBar syncState={syncState} onSynced={handleSynced} />
+          {/* Primary underlined tab navigation */}
+          <nav
+            aria-label="Primary views"
+            className="no-scrollbar -mb-px flex items-center gap-1 overflow-x-auto border-t border-border-subtle/70 pt-1"
+          >
+            {(
+              [
+                { id: "today", label: "Today", badge: null },
+                { id: "diagnose", label: "Diagnose", badge: null },
+                {
+                  id: "recommend",
+                  label: "Recommend",
+                  badge: recs && recs.items.length > 0 ? String(recs.items.length) : null,
+                },
+                {
+                  id: "queue",
+                  label: "Daily Queue",
+                  badge: queue
+                    ? `${queue.remaining_quota}/${queue.daily_review_cap}`
+                    : null,
+                },
+                {
+                  id: "items",
+                  label: "Problems",
+                  badge: String(summary ? summary.total_items : items.length),
+                },
+                { id: "notes", label: "Notes & Log", badge: null },
+              ] as const
+            ).map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    window.scrollTo({ top: 0, behavior: "instant" });
+                  }}
+                  className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-medium transition-colors ${
+                    isActive
+                      ? "border-accent text-ink-primary"
+                      : "border-transparent text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge !== null && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums ${
+                        isActive
+                          ? "bg-accent-soft text-accent-hover"
+                          : "bg-surface-elevated text-ink-muted"
+                      }`}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-7">
         {companionToast && (
           <div
             role="status"
@@ -369,102 +436,6 @@ export function App() {
             </button>
           </div>
         )}
-
-        <nav
-          aria-label="Primary views"
-          className="mb-6 flex flex-wrap gap-2 border-b border-border-subtle pb-4"
-        >
-          <button
-            type="button"
-            aria-current={activeTab === "today" ? "page" : undefined}
-            onClick={() => setActiveTab("today")}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "today"
-                ? "border-accent bg-accent-soft text-accent-hover"
-                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-            }`}
-          >
-            <span>Today</span>
-          </button>
-
-          <button
-            type="button"
-            aria-current={activeTab === "diagnose" ? "page" : undefined}
-            onClick={() => setActiveTab("diagnose")}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "diagnose"
-                ? "border-accent bg-accent-soft text-accent-hover"
-                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-            }`}
-          >
-            <span>Diagnose</span>
-          </button>
-
-          <button
-            type="button"
-            aria-current={activeTab === "recommend" ? "page" : undefined}
-            onClick={() => setActiveTab("recommend")}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "recommend"
-                ? "border-accent bg-accent-soft text-accent-hover"
-                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-            }`}
-          >
-            <span>Recommend</span>
-            {recs && recs.items.length > 0 && (
-              <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-xs tabular-nums">
-                {recs.items.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            aria-current={activeTab === "queue" ? "page" : undefined}
-            onClick={() => setActiveTab("queue")}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "queue"
-                ? "border-accent bg-accent-soft text-accent-hover"
-                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-            }`}
-          >
-            <span>Daily Queue</span>
-            {queue && (
-              <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-xs tabular-nums">
-                {queue.remaining_quota}/{queue.daily_review_cap}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            aria-current={activeTab === "items" ? "page" : undefined}
-            onClick={() => setActiveTab("items")}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "items"
-                ? "border-accent bg-accent-soft text-accent-hover"
-                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-            }`}
-          >
-            <span>Problems</span>
-            <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-xs tabular-nums">
-              {summary ? summary.total_items : items.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-current={activeTab === "notes" ? "page" : undefined}
-            onClick={() => setActiveTab("notes")}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "notes"
-                ? "border-accent bg-accent-soft text-accent-hover"
-                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-            }`}
-          >
-            <span>Notes &amp; Log</span>
-          </button>
-        </nav>
 
         {activeTab === "today" ? (
           <TodayTab
@@ -510,6 +481,7 @@ export function App() {
               await refreshAllData();
             }}
             onHintsUpdated={handleQueueHintsUpdated}
+            onItemUpdated={refreshAllData}
             onSwitchToItems={() => setActiveTab("items")}
             onPromotedMastered={refreshAllData}
             onCapUpdated={refreshAllData}

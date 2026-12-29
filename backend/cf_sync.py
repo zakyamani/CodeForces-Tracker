@@ -482,3 +482,74 @@ def sync_handle(
         updated_ratings=updated_ratings,
         newly_ac_count=newly_ac_count,
     )
+
+
+def backfill_submission_diagnostics(
+    conn: sqlite3.Connection,
+    handle: str | None = None,
+    cf_client: CodeforcesClient | None = None,
+    *,
+    page_size: int = 100,
+    max_pages: int = 10,
+) -> dict[str, Any]:
+    """Backfill NULL relative_time_seconds and passed_test_count on existing cf_submissions."""
+    target_handle = handle.strip() if handle and handle.strip() else None
+    if target_handle is None:
+        state_row = conn.execute(
+            """
+            SELECT handle FROM sync_state
+            WHERE handle != '_local'
+            ORDER BY last_synced_at DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if state_row is None:
+            raise SyncError("No synced handle found. Run Sync Now first.", status_code=400)
+        target_handle = str(state_row["handle"])
+
+    client = cf_client or CodeforcesClient()
+    updated_count = 0
+    fetched_count = 0
+
+    for page_idx in range(max_pages):
+        from_index = page_idx * page_size + 1
+        page = client.fetch_user_status_page(target_handle, from_index=from_index, count=page_size)
+        if not page:
+            break
+        fetched_count += len(page)
+
+        updates: list[tuple[int | None, int | None, int]] = []
+        for sub in page:
+            sub_id = sub.get("id")
+            if not isinstance(sub_id, int):
+                continue
+            rel = sub.get("relativeTimeSeconds")
+            rel_val = int(rel) if isinstance(rel, int) else None
+            ptc = sub.get("passedTestCount")
+            ptc_val = int(ptc) if isinstance(ptc, int) else None
+            if rel_val is not None or ptc_val is not None:
+                updates.append((rel_val, ptc_val, sub_id))
+
+        if updates:
+            cursor = conn.executemany(
+                """
+                UPDATE cf_submissions
+                SET relative_time_seconds = COALESCE(relative_time_seconds, ?),
+                    passed_test_count = COALESCE(passed_test_count, ?)
+                WHERE submission_id = ?
+                  AND (relative_time_seconds IS NULL OR passed_test_count IS NULL)
+                """,
+                updates,
+            )
+            if cursor.rowcount and cursor.rowcount > 0:
+                updated_count += int(cursor.rowcount)
+
+        if len(page) < page_size:
+            break
+
+    conn.commit()
+    return {
+        "handle": target_handle,
+        "fetched_submissions": fetched_count,
+        "updated_submissions": updated_count,
+    }

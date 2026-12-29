@@ -75,40 +75,37 @@ export function TodayTab({
   const stretchRecs = recs?.items.filter((r) => r.mode === "stretch") ?? [];
 
   return (
-    <section aria-labelledby="today-heading" className="space-y-6">
-      {/* Rating Progress & Quick Stats */}
-      <div className="rounded-lg border border-border-subtle bg-surface p-5 sm:p-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+    <section aria-labelledby="today-heading" className="space-y-8">
+      {/* Command Header & Rating Trajectory */}
+      <div className="rounded-xl border border-border-subtle bg-surface">
+        <div className="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0 flex-1">
             <h2
               id="today-heading"
-              className="text-base font-semibold tracking-tight text-ink-primary"
+              className="text-xl font-semibold tracking-tight text-ink-primary"
             >
               Today&apos;s Training Plan
             </h2>
-            <p className="mt-1 text-sm text-ink-secondary">
-              {currentRating !== null ? (
-                <>
-                  Current rating{" "}
-                  <span className="font-mono font-semibold text-accent-hover">
-                    {currentRating}
-                  </span>{" "}
-                  toward target{" "}
-                  <span className="font-mono font-semibold text-ink-primary">
-                    {targetRating}
+            {currentRating !== null ? (
+              <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-accent-hover">
+                  {currentRating}
+                </span>
+                <span className="font-mono text-sm text-ink-muted">
+                  / {targetRating} target
+                </span>
+                {targetRating > currentRating && (
+                  <span className="rounded-md border border-border-subtle bg-surface-elevated px-2 py-0.5 font-mono text-xs tabular-nums text-ink-secondary">
+                    +{targetRating - currentRating} to go
                   </span>
-                  {targetRating > currentRating && (
-                    <span className="font-mono text-ink-muted">
-                      {" "}
-                      (+{targetRating - currentRating} to go)
-                    </span>
-                  )}
-                </>
-              ) : (
-                "Sync your Codeforces handle in the header to track live rating progress."
-              )}
-            </p>
-            <div className="mt-3 h-2.5 w-full max-w-md overflow-hidden rounded-full bg-surface-elevated">
+                )}
+              </div>
+            ) : (
+              <p className="mt-1.5 text-sm text-ink-secondary">
+                Sync your Codeforces handle in the top bar to track live rating progress.
+              </p>
+            )}
+            <div className="mt-3.5 h-2 w-full max-w-md overflow-hidden rounded-full bg-canvas">
               <div
                 className="h-full rounded-full bg-accent transition-all"
                 style={{ width: `${progressPct}%` }}
@@ -138,52 +135,57 @@ export function TodayTab({
                 value={targetInput}
                 onChange={(e) => setTargetInput(e.target.value)}
                 disabled={savingTarget}
-                className="min-h-11 w-28 rounded-md border border-border-strong bg-surface-elevated px-3 py-2 font-mono text-xs tabular-nums text-ink-primary"
+                className="min-h-11 w-28 rounded-md border border-border-strong bg-canvas px-3 py-2 font-mono text-xs tabular-nums text-ink-primary sm:min-h-9"
               />
             </div>
             <button
               type="submit"
               disabled={savingTarget}
-              className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3.5 py-2 text-xs font-semibold text-ink-primary hover:border-accent hover:text-accent-hover disabled:opacity-60"
+              className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3.5 py-2 text-xs font-semibold text-ink-primary transition-colors hover:border-accent hover:text-accent-hover disabled:opacity-60 sm:min-h-9"
             >
               {savingTarget ? "Saving..." : "Set Target"}
             </button>
           </form>
         </div>
 
-        {targetErr && (
-          <p role="alert" className="mt-2.5 text-xs text-red-300">
-            {targetErr}
-          </p>
-        )}
-        {targetMsg && (
-          <p role="status" className="mt-2.5 text-xs text-accent-hover">
-            {targetMsg}
-          </p>
+        {(targetErr || targetMsg) && (
+          <div className="px-5 pb-4 sm:px-6">
+            {targetErr && (
+              <p role="alert" className="text-xs text-red-300">
+                {targetErr}
+              </p>
+            )}
+            {targetMsg && (
+              <p role="status" className="text-xs text-accent-hover">
+                {targetMsg}
+              </p>
+            )}
+          </div>
         )}
 
-        <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-md border border-border-subtle bg-canvas p-3">
+        {/* Hairline-divided KPI strip (no nested boxes) */}
+        <div className="grid grid-cols-2 divide-y divide-border-subtle border-t border-border-subtle sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-5 py-3.5 sm:px-6">
             <span className="block text-xs text-ink-muted">SR Quota Left</span>
-            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-accent-hover">
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-accent-hover">
               {queue ? `${queue.remaining_quota}/${queue.daily_review_cap}` : "-"}
             </span>
           </div>
-          <div className="rounded-md border border-border-subtle bg-canvas p-3">
+          <div className="px-5 py-3.5 sm:px-6">
             <span className="block text-xs text-ink-muted">Done Today</span>
-            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-ink-primary">
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-ink-primary">
               {queue ? queue.reviewed_today : "-"}
             </span>
           </div>
-          <div className="rounded-md border border-border-subtle bg-canvas p-3">
+          <div className="px-5 py-3.5 sm:px-6">
             <span className="block text-xs text-ink-muted">7-Day Reviews</span>
-            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-ink-primary">
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-ink-primary">
               {summary ? summary.reviews_last_7_days : "-"}
             </span>
           </div>
-          <div className="rounded-md border border-border-subtle bg-canvas p-3">
+          <div className="px-5 py-3.5 sm:px-6">
             <span className="block text-xs text-ink-muted">Upsolve Backlog</span>
-            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-ink-primary">
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-ink-primary">
               {summary ? summary.status_counts.to_upsolve : "-"}
             </span>
           </div>
@@ -191,13 +193,13 @@ export function TodayTab({
       </div>
 
       {/* 4-Slot Daily Recipe */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle pb-3.5">
           <div>
-            <h3 className="text-sm font-semibold text-ink-primary">
+            <h3 className="text-base font-semibold tracking-tight text-ink-primary">
               4-Slot Daily Recipe
             </h3>
-            <p className="text-xs text-ink-secondary">
+            <p className="mt-0.5 text-xs text-ink-secondary">
               Balanced mix of spaced repetition, weakness attack, speed drill, and blind spots.
             </p>
           </div>
@@ -228,25 +230,25 @@ export function TodayTab({
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {/* Slot 1: SR & Micro-Upsolve */}
-          <div className="rounded-lg border border-border-subtle bg-surface p-4">
+          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-accent bg-surface p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2">
-              <span className="rounded border border-accent/40 bg-accent-soft px-2 py-0.5 font-mono text-[11px] font-semibold text-accent-hover">
-                Slot 1 · SR &amp; Micro-Upsolve
+              <span className="font-mono text-xs font-semibold text-accent-hover">
+                01 · SR &amp; Micro-Upsolve
               </span>
               <button
                 type="button"
                 onClick={onGoToQueue}
-                className="text-xs font-medium text-accent-hover hover:underline"
+                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
               >
                 Open Queue
               </button>
             </div>
             {queue && queue.items.length > 0 ? (
-              <ul className="mt-3 space-y-2">
+              <ul className="mt-3 divide-y divide-border-subtle border-t border-border-subtle">
                 {queue.items.slice(0, 2).map((item) => (
                   <li
                     key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-3 py-2.5 text-xs"
                   >
                     <span className="min-w-0 truncate text-ink-primary">
                       <span className="mr-2 font-mono font-semibold text-accent-hover">
@@ -254,7 +256,7 @@ export function TodayTab({
                       </span>
                       {item.name}
                     </span>
-                    <span className="shrink-0 font-mono text-ink-muted">
+                    <span className="shrink-0 font-mono tabular-nums text-ink-muted">
                       {item.rating ?? "Unrated"}
                     </span>
                   </li>
@@ -268,42 +270,40 @@ export function TodayTab({
           </div>
 
           {/* Slot 2: Weakness Attack */}
-          <div className="rounded-lg border border-border-subtle bg-surface p-4">
+          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-red-500/75 bg-surface p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2">
-              <span className="rounded border border-red-500/40 bg-red-950/40 px-2 py-0.5 font-mono text-[11px] font-semibold text-red-200">
-                Slot 2 · {RECOMMENDATION_MODE_LABELS.weakness_attack}
+              <span className="font-mono text-xs font-semibold text-red-300">
+                02 · {RECOMMENDATION_MODE_LABELS.weakness_attack}
               </span>
               <button
                 type="button"
                 onClick={onGoToRecommend}
-                className="text-xs font-medium text-accent-hover hover:underline"
+                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
               >
                 View All
               </button>
             </div>
             {weaknessRecs.length > 0 ? (
-              <ul className="mt-3 space-y-2">
+              <ul className="mt-3 divide-y divide-border-subtle border-t border-border-subtle">
                 {weaknessRecs.map((item) => (
                   <li
                     key={item.id}
-                    className="rounded-md border border-border-subtle bg-canvas px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-3 py-2.5 text-xs"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-w-0 truncate font-medium text-ink-primary hover:text-accent-hover hover:underline"
-                      >
-                        <span className="mr-2 font-mono font-semibold text-accent-hover">
-                          {item.code}
-                        </span>
-                        {item.name}
-                      </a>
-                      <span className="shrink-0 font-mono text-ink-muted">
-                        {item.rating}
+                    <a
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-w-0 truncate font-medium text-ink-primary hover:text-accent-hover hover:underline"
+                    >
+                      <span className="mr-2 font-mono font-semibold text-accent-hover">
+                        {item.code}
                       </span>
-                    </div>
+                      {item.name}
+                    </a>
+                    <span className="shrink-0 font-mono tabular-nums text-ink-muted">
+                      {item.rating}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -315,25 +315,25 @@ export function TodayTab({
           </div>
 
           {/* Slot 3: Speed Drill */}
-          <div className="rounded-lg border border-border-subtle bg-surface p-4">
+          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-amber-500/75 bg-surface p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2">
-              <span className="rounded border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 font-mono text-[11px] font-semibold text-amber-200">
-                Slot 3 · {RECOMMENDATION_MODE_LABELS.speed_drill}
+              <span className="font-mono text-xs font-semibold text-amber-300">
+                03 · {RECOMMENDATION_MODE_LABELS.speed_drill}
               </span>
               <button
                 type="button"
                 onClick={onGoToRecommend}
-                className="text-xs font-medium text-accent-hover hover:underline"
+                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
               >
                 View All
               </button>
             </div>
             {speedRecs.length > 0 ? (
-              <ul className="mt-3 space-y-2">
+              <ul className="mt-3 divide-y divide-border-subtle border-t border-border-subtle">
                 {speedRecs.map((item) => (
                   <li
                     key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-3 py-2.5 text-xs"
                   >
                     <a
                       href={item.url}
@@ -346,7 +346,7 @@ export function TodayTab({
                       </span>
                       {item.name}
                     </a>
-                    <span className="shrink-0 font-mono text-ink-muted">
+                    <span className="shrink-0 font-mono tabular-nums text-ink-muted">
                       {item.rating}
                     </span>
                   </li>
@@ -354,31 +354,31 @@ export function TodayTab({
               </ul>
             ) : (
               <p className="mt-3 text-xs text-ink-muted">
-                Generate today&apos;s plan to pick a 15–25 min cleanliness drill.
+                Generate today&apos;s plan to pick a 15-25 min cleanliness drill.
               </p>
             )}
           </div>
 
           {/* Slot 4: Blind Spot / Stretch */}
-          <div className="rounded-lg border border-border-subtle bg-surface p-4">
+          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-sky-500/75 bg-surface p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2">
-              <span className="rounded border border-sky-500/40 bg-sky-950/40 px-2 py-0.5 font-mono text-[11px] font-semibold text-sky-200">
-                Slot 4 · {RECOMMENDATION_MODE_LABELS.stretch}
+              <span className="font-mono text-xs font-semibold text-sky-300">
+                04 · {RECOMMENDATION_MODE_LABELS.stretch}
               </span>
               <button
                 type="button"
                 onClick={onGoToRecommend}
-                className="text-xs font-medium text-accent-hover hover:underline"
+                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
               >
                 View All
               </button>
             </div>
             {stretchRecs.length > 0 ? (
-              <ul className="mt-3 space-y-2">
+              <ul className="mt-3 divide-y divide-border-subtle border-t border-border-subtle">
                 {stretchRecs.map((item) => (
                   <li
                     key={item.id}
-                    className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-canvas px-3 py-2 text-xs"
+                    className="flex items-center justify-between gap-3 py-2.5 text-xs"
                   >
                     <a
                       href={item.url}
@@ -391,7 +391,7 @@ export function TodayTab({
                       </span>
                       {item.name}
                     </a>
-                    <span className="shrink-0 font-mono text-ink-muted">
+                    <span className="shrink-0 font-mono tabular-nums text-ink-muted">
                       {item.rating}
                     </span>
                   </li>

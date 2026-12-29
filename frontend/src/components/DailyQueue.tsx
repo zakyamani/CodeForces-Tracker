@@ -24,6 +24,7 @@ interface DailyQueueProps {
   onReviewed: (result: ReviewResult) => Promise<void>;
   onUndone: () => Promise<void>;
   onHintsUpdated: (itemId: number, hints: ProblemHint[]) => void;
+  onItemUpdated: () => Promise<void>;
   onSwitchToItems: () => void;
   onPromotedMastered: () => Promise<void>;
   onCapUpdated: () => Promise<void>;
@@ -52,6 +53,7 @@ export function DailyQueue({
   onReviewed,
   onUndone,
   onHintsUpdated,
+  onItemUpdated,
   onSwitchToItems,
   onPromotedMastered,
   onCapUpdated,
@@ -242,38 +244,38 @@ export function DailyQueue({
   }
 
   return (
-    <section aria-labelledby="daily-queue-heading" className="space-y-5">
-      <div className="rounded-lg border border-border-subtle bg-surface p-4 sm:p-5">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <section aria-labelledby="daily-queue-heading" className="space-y-6">
+      <div className="border-b border-border-subtle pb-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h2
                 id="daily-queue-heading"
-                className="text-base font-semibold tracking-tight text-ink-primary"
+                className="text-xl font-semibold tracking-tight text-ink-primary"
               >
                 Daily Review Queue
               </h2>
               <button
                 type="button"
                 onClick={() => setShowShortcuts(true)}
-                className="min-h-8 rounded-md border border-border-strong bg-surface-elevated px-2.5 py-1 font-mono text-xs text-ink-secondary transition-colors hover:border-accent hover:text-ink-primary"
+                className="min-h-8 rounded-md border border-border-strong bg-surface px-2.5 py-1 font-mono text-xs text-ink-secondary transition-colors hover:border-accent hover:text-ink-primary"
               >
                 Shortcuts (?)
               </button>
             </div>
-            <p className="mt-0.5 text-sm text-ink-secondary">
+            <p className="mt-1 text-sm text-ink-secondary">
               Due problems ordered by overdue days, lapses, and rating fit.
             </p>
 
             {queue && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
-                <span className="rounded-md border border-accent/40 bg-accent-soft px-2.5 py-1 text-accent-hover">
-                  Remaining quota: {queue.remaining_quota} / {queue.daily_review_cap}
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs tabular-nums">
+                <span className="font-semibold text-accent-hover">
+                  Quota left: {queue.remaining_quota}/{queue.daily_review_cap}
                 </span>
-                <span className="rounded-md border border-border-subtle bg-surface-elevated px-2.5 py-1 text-ink-secondary">
+                <span className="text-ink-secondary">
                   Done today: {queue.reviewed_today}
                 </span>
-                <span className="rounded-md border border-border-subtle bg-surface-elevated px-2.5 py-1 text-ink-muted">
+                <span className="text-ink-muted">
                   Total due: {queue.total_due}
                 </span>
               </div>
@@ -301,13 +303,13 @@ export function DailyQueue({
                 value={capInput}
                 onChange={(e) => setCapInput(e.target.value)}
                 disabled={savingCap}
-                className="min-h-11 w-24 rounded-md border border-border-strong bg-surface-elevated px-3 py-2 font-mono text-xs tabular-nums text-ink-primary"
+                className="min-h-11 w-24 rounded-md border border-border-strong bg-surface px-3 py-2 font-mono text-xs tabular-nums text-ink-primary sm:min-h-9"
               />
             </div>
             <button
               type="submit"
               disabled={savingCap}
-              className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3.5 py-2 text-xs font-semibold text-ink-primary transition-colors hover:border-accent hover:text-accent-hover disabled:opacity-60"
+              className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3.5 py-2 text-xs font-semibold text-ink-primary transition-colors hover:border-accent hover:text-accent-hover disabled:opacity-60 sm:min-h-9"
             >
               {savingCap ? "Saving..." : "Save Cap"}
             </button>
@@ -492,6 +494,7 @@ export function DailyQueue({
               onPhaseChange={setCardPhase}
               onReviewed={handleReviewSuccess}
               onHintsUpdated={onHintsUpdated}
+              onItemUpdated={onItemUpdated}
             />
           ))}
         </div>

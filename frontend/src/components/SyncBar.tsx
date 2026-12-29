@@ -77,51 +77,48 @@ export function SyncBar({ syncState, onSynced }: SyncBarProps) {
   }
 
   return (
-    <div className="w-full lg:w-auto lg:min-w-[440px]">
+    <div className="w-full lg:w-auto">
       <form
         onSubmit={handleSubmit}
-        className="flex flex-col gap-2 sm:flex-row sm:items-end"
+        className="flex flex-wrap items-center gap-2 sm:flex-nowrap"
         noValidate
       >
-        <div className="min-w-0 flex-1">
-          <label
-            htmlFor="cf-handle"
-            className="mb-1 block text-xs font-medium text-ink-secondary"
-          >
-            Codeforces Handle
-          </label>
+        <label htmlFor="cf-handle" className="sr-only">
+          Codeforces Handle
+        </label>
+        <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-initial">
           <input
             id="cf-handle"
             name="handle"
             type="text"
             value={handle}
             onChange={(event) => setHandle(event.target.value)}
-            placeholder="e.g. tourist"
+            placeholder="Codeforces handle..."
             disabled={syncing}
-            className="min-h-11 w-full rounded-md border border-border-strong bg-surface-elevated px-3 py-2 font-mono text-sm text-ink-primary placeholder:text-ink-muted transition-colors hover:border-ink-muted focus:border-accent"
+            className="min-h-11 w-full rounded-md border border-border-strong bg-canvas px-3 py-1.5 font-mono text-xs text-ink-primary placeholder:text-ink-muted transition-colors hover:border-ink-muted focus:border-accent sm:min-h-9"
           />
         </div>
 
         <button
           type="submit"
           disabled={syncing}
-          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md border border-accent/50 bg-accent-soft px-4 py-2 text-sm font-semibold text-accent-hover transition-colors hover:bg-accent hover:text-accent-ink active:bg-green-600 disabled:opacity-60"
+          className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-md bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover active:bg-green-600 disabled:opacity-60 sm:min-h-9"
         >
           {syncing && (
             <span
               aria-hidden="true"
-              className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+              className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"
             />
           )}
           <span>{syncing ? "Syncing..." : "Sync Now"}</span>
         </button>
       </form>
 
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-ink-muted">
-        <span>Last sync: {formatSyncTimestamp(syncState?.last_synced_at ?? null)}</span>
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 font-mono text-[11px] text-ink-muted lg:justify-end">
+        <span>Synced {formatSyncTimestamp(syncState?.last_synced_at ?? null)}</span>
         {syncState?.current_rating !== null && syncState?.current_rating !== undefined && (
-          <span className="tabular-nums text-ink-secondary">
-            Rating: {syncState.current_rating}
+          <span className="tabular-nums text-accent-hover">
+            Rating {syncState.current_rating}
           </span>
         )}
       </div>
@@ -129,7 +126,7 @@ export function SyncBar({ syncState, onSynced }: SyncBarProps) {
       {errorMessage && (
         <p
           role="alert"
-          className="mt-2 rounded-md border border-red-500/40 bg-red-950/60 px-3 py-2 text-xs text-red-200"
+          className="mt-2 rounded-md border border-red-500/40 bg-red-950/60 px-3 py-1.5 text-xs text-red-200"
         >
           {errorMessage}
         </p>
@@ -138,7 +135,7 @@ export function SyncBar({ syncState, onSynced }: SyncBarProps) {
       {feedback && (
         <p
           role="status"
-          className="mt-2 rounded-md border border-accent/40 bg-accent-soft px-3 py-2 text-xs text-accent-hover"
+          className="mt-2 rounded-md border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs text-accent-hover"
         >
           {feedback}
         </p>
