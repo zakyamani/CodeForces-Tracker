@@ -1,0 +1,227 @@
+import type {
+  AnalyticsSummary,
+  CreateItemPayload,
+  DailyQueue,
+  HealthStatus,
+  HintType,
+  ItemFilters,
+  ItemStatus,
+  ProblemHint,
+  ReviewPayload,
+  ReviewResult,
+  RootCause,
+  SyncResult,
+  SyncState,
+  UpsolveItem,
+} from "./types";
+
+const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function parseErrorMessage(response: Response): Promise<string> {
+  try {
+    const data = await response.json();
+    if (typeof data?.detail === "string") {
+      return data.detail;
+    }
+    if (Array.isArray(data?.detail) && data.detail.length > 0) {
+      const first = data.detail[0];
+      if (typeof first?.msg === "string") {
+        return first.msg;
+      }
+    }
+  } catch {
+    // Fallback to HTTP status text when response body is not JSON.
+  }
+  return `Request failed (${response.status}).`;
+}
+
+export async function fetchHealth(): Promise<HealthStatus> {
+  const response = await fetch(`${API_BASE}/health`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<HealthStatus>;
+}
+
+export async function fetchItems(filters?: ItemFilters): Promise<UpsolveItem[]> {
+  const params = new URLSearchParams();
+  if (filters) {
+    if (filters.status) params.set("status", filters.status);
+    if (filters.source) params.set("source", filters.source);
+    if (filters.root_cause) params.set("root_cause", filters.root_cause);
+    if (filters.tag) params.set("tag", filters.tag);
+    if (filters.min_rating.trim() !== "") params.set("min_rating", filters.min_rating.trim());
+    if (filters.max_rating.trim() !== "") params.set("max_rating", filters.max_rating.trim());
+  }
+  const query = params.toString();
+  const url = query ? `${API_BASE}/items?${query}` : `${API_BASE}/items`;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<UpsolveItem[]>;
+}
+
+export async function fetchAnalyticsSummary(): Promise<AnalyticsSummary> {
+  const response = await fetch(`${API_BASE}/analytics/summary`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<AnalyticsSummary>;
+}
+
+export async function createItem(payload: CreateItemPayload): Promise<UpsolveItem> {
+  const response = await fetch(`${API_BASE}/items`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<UpsolveItem>;
+}
+
+export async function fetchSyncState(): Promise<SyncState | null> {
+  const response = await fetch(`${API_BASE}/sync/state`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<SyncState | null>;
+}
+
+export async function triggerSync(handle: string): Promise<SyncResult> {
+  const response = await fetch(`${API_BASE}/sync`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ handle }),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<SyncResult>;
+}
+
+export async function fetchQueue(): Promise<DailyQueue> {
+  const response = await fetch(`${API_BASE}/queue`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<DailyQueue>;
+}
+
+export async function fetchItemHints(itemId: number): Promise<ProblemHint[]> {
+  const response = await fetch(`${API_BASE}/items/${itemId}/hints`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<ProblemHint[]>;
+}
+
+export async function createItemHint(
+  itemId: number,
+  payload: { hint_type: HintType; content: string }
+): Promise<ProblemHint> {
+  const response = await fetch(`${API_BASE}/items/${itemId}/hints`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<ProblemHint>;
+}
+
+export async function updateHint(
+  hintId: number,
+  payload: { hint_type?: HintType; content?: string }
+): Promise<ProblemHint> {
+  const response = await fetch(`${API_BASE}/hints/${hintId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<ProblemHint>;
+}
+
+export async function deleteHint(hintId: number): Promise<void> {
+  const response = await fetch(`${API_BASE}/hints/${hintId}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+}
+
+export async function submitReview(
+  itemId: number,
+  payload: ReviewPayload
+): Promise<ReviewResult> {
+  const response = await fetch(`${API_BASE}/items/${itemId}/review`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<ReviewResult>;
+}
+
+export async function updateItemStatus(
+  itemId: number,
+  status: ItemStatus
+): Promise<UpsolveItem> {
+  const response = await fetch(`${API_BASE}/items/${itemId}/status`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<UpsolveItem>;
+}
+
+export async function updateItem(
+  itemId: number,
+  payload: { root_cause: RootCause | null; pitfall_note: string }
+): Promise<UpsolveItem> {
+  const response = await fetch(`${API_BASE}/items/${itemId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<UpsolveItem>;
+}
+
+export async function updateDailyReviewCap(
+  dailyReviewCap: number
+): Promise<{ daily_review_cap: number }> {
+  const response = await fetch(`${API_BASE}/sync/settings`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ daily_review_cap: dailyReviewCap }),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<{ daily_review_cap: number }>;
+}

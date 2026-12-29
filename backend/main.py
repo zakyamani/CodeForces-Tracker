@@ -1,0 +1,871 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+
+from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
+
+from .cf_sync import CodeforcesClient, SyncError, sync_handle
+from .db import get_connection, init_db
+from .schemas import (
+    AnalyticsSummaryResponse,
+    CreateHintRequest,
+    CreateItemRequest,
+    CreateReviewRequest,
+    DailyQueueResponse,
+    HealthResponse,
+    HintResponse,
+    ItemSource,
+    ItemStatus,
+    QueueItemResponse,
+    ReviewResponse,
+    RootCause,
+    RootCauseStat,
+    SettingsResponse,
+    StatusCounts,
+    SyncRequest,
+    SyncResponse,
+    SyncStateResponse,
+    UpdateHintRequest,
+    UpdateItemRequest,
+    UpdateSettingsRequest,
+    UpdateStatusRequest,
+    UpsolveItemResponse,
+    WeakTagStat,
+)
+from .sr import SRState, compute_next_review, compute_queue_priority
+from .url_parser import parse_codeforces_problem_url
+
+ITEM_SELECT_SQL = """
+    SELECT
+        u.id,
+        u.problem_id,
+        p.contest_id,
+        p.problem_index,
+        p.name,
+        p.rating,
+        p.url,
+        u.source,
+        u.status,
+        u.root_cause,
+        u.pitfall_note,
+        u.contest_attempted_at,
+        u.first_ac_at,
+        u.sr_repetitions,
+        u.sr_interval_days,
+        u.sr_ease_factor,
+        u.sr_lapses,
+        u.last_reviewed_at,
+        u.next_due_at,
+        u.priority_boost,
+        u.created_at,
+        u.updated_at
+    FROM upsolve_items u
+    JOIN problems p ON p.id = u.problem_id
+"""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _format_iso_utc(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _utc_now_iso() -> str:
+    return _format_iso_utc(_utc_now())
+
+
+def _parse_iso_utc(value: str) -> datetime:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def _fetch_tags_map(conn: sqlite3.Connection, problem_ids: list[int]) -> dict[int, list[str]]:
+    if not problem_ids:
+        return {}
+    placeholders = ",".join("?" for _ in problem_ids)
+    rows = conn.execute(
+        f"""
+        SELECT problem_id, tag
+        FROM problem_tags
+        WHERE problem_id IN ({placeholders})
+        ORDER BY tag ASC
+        """,
+        problem_ids,
+    ).fetchall()
+    tags_map: dict[int, list[str]] = {pid: [] for pid in problem_ids}
+    for row in rows:
+        tags_map[row["problem_id"]].append(row["tag"])
+    return tags_map
+
+
+def _fetch_hints_map(
+    conn: sqlite3.Connection, item_ids: list[int]
+) -> dict[int, list[HintResponse]]:
+    if not item_ids:
+        return {}
+    placeholders = ",".join("?" for _ in item_ids)
+    rows = conn.execute(
+        f"""
+        SELECT id, upsolve_item_id, hint_order, hint_type, content
+        FROM problem_hints
+        WHERE upsolve_item_id IN ({placeholders})
+        ORDER BY hint_order ASC, id ASC
+        """,
+        item_ids,
+    ).fetchall()
+    hints_map: dict[int, list[HintResponse]] = {iid: [] for iid in item_ids}
+    for row in rows:
+        hints_map[row["upsolve_item_id"]].append(
+            HintResponse(
+                id=row["id"],
+                upsolve_item_id=row["upsolve_item_id"],
+                hint_order=row["hint_order"],
+                hint_type=row["hint_type"],
+                content=row["content"],
+            )
+        )
+    return hints_map
+
+
+def _row_to_item(row: sqlite3.Row, tags: list[str] | None = None) -> UpsolveItemResponse:
+    contest_id = row["contest_id"]
+    problem_index = row["problem_index"]
+    return UpsolveItemResponse(
+        id=row["id"],
+        problem_id=row["problem_id"],
+        contest_id=contest_id,
+        problem_index=problem_index,
+        code=f"{contest_id}{problem_index}",
+        name=row["name"],
+        rating=row["rating"],
+        url=row["url"],
+        source=row["source"],
+        status=row["status"],
+        root_cause=row["root_cause"],
+        pitfall_note=row["pitfall_note"],
+        contest_attempted_at=row["contest_attempted_at"],
+        first_ac_at=row["first_ac_at"],
+        tags=tags or [],
+        sr_repetitions=row["sr_repetitions"],
+        sr_interval_days=row["sr_interval_days"],
+        sr_ease_factor=row["sr_ease_factor"],
+        sr_lapses=row["sr_lapses"],
+        last_reviewed_at=row["last_reviewed_at"],
+        next_due_at=row["next_due_at"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def get_cf_client() -> CodeforcesClient:
+    return CodeforcesClient()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="Codeforces Upsolving Tracker API",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health", response_model=HealthResponse)
+def health_check() -> HealthResponse:
+    conn = get_connection()
+    try:
+        conn.execute("SELECT 1").fetchone()
+        return HealthResponse(status="ok", database="ok")
+    except sqlite3.Error as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Database error: {exc}",
+        ) from exc
+    finally:
+        conn.close()
+
+
+@app.post("/items", response_model=UpsolveItemResponse, status_code=status.HTTP_201_CREATED)
+def create_item(payload: CreateItemRequest) -> UpsolveItemResponse:
+    try:
+        parsed = parse_codeforces_problem_url(payload.url)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    problem_code = f"{parsed.contest_id}{parsed.problem_index}"
+    problem_name = payload.name or f"Problem {problem_code}"
+    now_iso = _utc_now_iso()
+
+    conn = get_connection()
+    try:
+        existing_problem = conn.execute(
+            "SELECT id, name, rating FROM problems WHERE contest_id = ? AND problem_index = ?",
+            (parsed.contest_id, parsed.problem_index),
+        ).fetchone()
+        if existing_problem is not None:
+            problem_id = int(existing_problem["id"])
+            existing_item = conn.execute(
+                "SELECT id FROM upsolve_items WHERE problem_id = ?",
+                (problem_id,),
+            ).fetchone()
+            if existing_item is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Problem {problem_code} is already in your list.",
+                )
+            if payload.name and existing_problem["name"] == f"Problem {problem_code}":
+                conn.execute("UPDATE problems SET name = ? WHERE id = ?", (payload.name, problem_id))
+            if payload.rating is not None and existing_problem["rating"] is None:
+                conn.execute(
+                    "UPDATE problems SET rating = ? WHERE id = ?",
+                    (payload.rating, problem_id),
+                )
+        else:
+            cursor = conn.execute(
+                """
+                INSERT INTO problems (contest_id, problem_index, name, rating, url)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    parsed.contest_id,
+                    parsed.problem_index,
+                    problem_name,
+                    payload.rating,
+                    parsed.canonical_url,
+                ),
+            )
+            problem_id = int(cursor.lastrowid)
+
+        item_cursor = conn.execute(
+            """
+            INSERT INTO upsolve_items (
+                problem_id,
+                source,
+                status,
+                root_cause,
+                pitfall_note,
+                created_at,
+                updated_at
+            )
+            VALUES (?, 'manual', 'to_upsolve', ?, ?, ?, ?)
+            """,
+            (
+                problem_id,
+                payload.root_cause,
+                payload.pitfall_note,
+                now_iso,
+                now_iso,
+            ),
+        )
+        item_id = item_cursor.lastrowid
+        conn.commit()
+
+        row = conn.execute(f"{ITEM_SELECT_SQL} WHERE u.id = ?", (item_id,)).fetchone()
+        tags_map = _fetch_tags_map(conn, [int(row["problem_id"])])
+        return _row_to_item(row, tags_map.get(int(row["problem_id"]), []))
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Problem {problem_code} is already in your list.",
+        ) from exc
+    finally:
+        conn.close()
+
+
+@app.get("/items", response_model=list[UpsolveItemResponse])
+def list_items(
+    item_status: ItemStatus | None = Query(default=None, alias="status"),
+    source: ItemSource | None = Query(default=None),
+    root_cause: RootCause | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    min_rating: int | None = Query(default=None, ge=0, le=4000),
+    max_rating: int | None = Query(default=None, ge=0, le=4000),
+) -> list[UpsolveItemResponse]:
+    if min_rating is not None and max_rating is not None and min_rating > max_rating:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="min_rating cannot be greater than max_rating.",
+        )
+
+    conditions: list[str] = []
+    params: list[object] = []
+
+    if item_status is not None:
+        conditions.append("u.status = ?")
+        params.append(item_status)
+    if source is not None:
+        conditions.append("u.source = ?")
+        params.append(source)
+    if root_cause is not None:
+        conditions.append("u.root_cause = ?")
+        params.append(root_cause)
+    if tag is not None and tag.strip():
+        conditions.append(
+            """
+            EXISTS (
+                SELECT 1
+                FROM problem_tags pt
+                WHERE pt.problem_id = p.id
+                  AND LOWER(pt.tag) = LOWER(?)
+            )
+            """
+        )
+        params.append(tag.strip())
+    if min_rating is not None:
+        conditions.append("p.rating IS NOT NULL AND p.rating >= ?")
+        params.append(min_rating)
+    if max_rating is not None:
+        conditions.append("p.rating IS NOT NULL AND p.rating <= ?")
+        params.append(max_rating)
+
+    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            f"{ITEM_SELECT_SQL} {where_clause} ORDER BY u.created_at DESC, u.id DESC",
+            params,
+        ).fetchall()
+        problem_ids = [int(row["problem_id"]) for row in rows]
+        tags_map = _fetch_tags_map(conn, problem_ids)
+        return [_row_to_item(row, tags_map.get(int(row["problem_id"]), [])) for row in rows]
+    finally:
+        conn.close()
+
+
+@app.get("/analytics/summary", response_model=AnalyticsSummaryResponse)
+def get_analytics_summary() -> AnalyticsSummaryResponse:
+    now = _utc_now()
+    seven_days_ago_iso = _format_iso_utc(now - timedelta(days=7))
+
+    conn = get_connection()
+    try:
+        status_rows = conn.execute(
+            "SELECT status, COUNT(*) AS cnt FROM upsolve_items GROUP BY status"
+        ).fetchall()
+        counts_map = {"to_upsolve": 0, "reviewing": 0, "mastered": 0, "archived": 0}
+        for row in status_rows:
+            if row["status"] in counts_map:
+                counts_map[row["status"]] = int(row["cnt"])
+        total_items = sum(counts_map.values())
+
+        rc_rows = conn.execute(
+            """
+            SELECT root_cause, COUNT(*) AS cnt
+            FROM upsolve_items
+            GROUP BY root_cause
+            ORDER BY cnt DESC, root_cause ASC
+            """
+        ).fetchall()
+        root_cause_counts = [
+            RootCauseStat(root_cause=row["root_cause"], count=int(row["cnt"]))
+            for row in rc_rows
+        ]
+
+        weak_tag_rows = conn.execute(
+            """
+            SELECT
+                pt.tag AS tag,
+                COUNT(DISTINCT u.id) AS unresolved_count,
+                COALESCE(SUM(u.sr_lapses), 0) AS total_lapses
+            FROM upsolve_items u
+            JOIN problem_tags pt ON pt.problem_id = u.problem_id
+            WHERE u.status IN ('to_upsolve', 'reviewing')
+            GROUP BY pt.tag
+            ORDER BY unresolved_count DESC, total_lapses DESC, pt.tag ASC
+            LIMIT 8
+            """
+        ).fetchall()
+        top_weak_tags = [
+            WeakTagStat(
+                tag=row["tag"],
+                unresolved_count=int(row["unresolved_count"]),
+                total_lapses=int(row["total_lapses"]),
+            )
+            for row in weak_tag_rows
+        ]
+
+        reviews_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM review_logs WHERE reviewed_at >= ?",
+            (seven_days_ago_iso,),
+        ).fetchone()
+        reviews_last_7_days = int(reviews_row["cnt"])
+
+        tag_rows = conn.execute(
+            """
+            SELECT DISTINCT pt.tag AS tag
+            FROM problem_tags pt
+            JOIN upsolve_items u ON u.problem_id = pt.problem_id
+            ORDER BY pt.tag ASC
+            """
+        ).fetchall()
+        available_tags = [str(row["tag"]) for row in tag_rows]
+
+        return AnalyticsSummaryResponse(
+            total_items=total_items,
+            reviews_last_7_days=reviews_last_7_days,
+            status_counts=StatusCounts(**counts_map),
+            root_cause_counts=root_cause_counts,
+            top_weak_tags=top_weak_tags,
+            available_tags=available_tags,
+        )
+    finally:
+        conn.close()
+
+
+@app.patch("/items/{item_id}", response_model=UpsolveItemResponse)
+def update_item(item_id: int, payload: UpdateItemRequest) -> UpsolveItemResponse:
+    conn = get_connection()
+    try:
+        existing = conn.execute(
+            "SELECT id, root_cause, pitfall_note FROM upsolve_items WHERE id = ?",
+            (item_id,),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
+
+        fields = payload.model_fields_set
+        new_root_cause = payload.root_cause if "root_cause" in fields else existing["root_cause"]
+        new_pitfall_note = (
+            (payload.pitfall_note or "") if "pitfall_note" in fields else existing["pitfall_note"]
+        )
+        now_iso = _utc_now_iso()
+        conn.execute(
+            """
+            UPDATE upsolve_items
+            SET root_cause = ?, pitfall_note = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_root_cause, new_pitfall_note, now_iso, item_id),
+        )
+        conn.commit()
+        row = conn.execute(f"{ITEM_SELECT_SQL} WHERE u.id = ?", (item_id,)).fetchone()
+        tags_map = _fetch_tags_map(conn, [int(row["problem_id"])])
+        return _row_to_item(row, tags_map.get(int(row["problem_id"]), []))
+    finally:
+        conn.close()
+
+
+@app.patch("/items/{item_id}/status", response_model=UpsolveItemResponse)
+def update_item_status(item_id: int, payload: UpdateStatusRequest) -> UpsolveItemResponse:
+    conn = get_connection()
+    try:
+        existing = conn.execute("SELECT id FROM upsolve_items WHERE id = ?", (item_id,)).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
+
+        now_iso = _utc_now_iso()
+        conn.execute(
+            "UPDATE upsolve_items SET status = ?, updated_at = ? WHERE id = ?",
+            (payload.status, now_iso, item_id),
+        )
+        conn.commit()
+        row = conn.execute(f"{ITEM_SELECT_SQL} WHERE u.id = ?", (item_id,)).fetchone()
+        tags_map = _fetch_tags_map(conn, [int(row["problem_id"])])
+        return _row_to_item(row, tags_map.get(int(row["problem_id"]), []))
+    finally:
+        conn.close()
+
+
+@app.get("/items/{item_id}/hints", response_model=list[HintResponse])
+def list_item_hints(item_id: int) -> list[HintResponse]:
+    conn = get_connection()
+    try:
+        exists = conn.execute("SELECT id FROM upsolve_items WHERE id = ?", (item_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
+        hints_map = _fetch_hints_map(conn, [item_id])
+        return hints_map.get(item_id, [])
+    finally:
+        conn.close()
+
+
+@app.post(
+    "/items/{item_id}/hints",
+    response_model=HintResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_item_hint(item_id: int, payload: CreateHintRequest) -> HintResponse:
+    conn = get_connection()
+    try:
+        exists = conn.execute("SELECT id FROM upsolve_items WHERE id = ?", (item_id,)).fetchone()
+        if exists is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
+
+        if payload.hint_order is None:
+            max_row = conn.execute(
+                "SELECT COALESCE(MAX(hint_order), 0) AS max_order FROM problem_hints WHERE upsolve_item_id = ?",
+                (item_id,),
+            ).fetchone()
+            hint_order = int(max_row["max_order"]) + 1
+        else:
+            hint_order = payload.hint_order
+
+        cursor = conn.execute(
+            """
+            INSERT INTO problem_hints (upsolve_item_id, hint_order, hint_type, content)
+            VALUES (?, ?, ?, ?)
+            """,
+            (item_id, hint_order, payload.hint_type, payload.content),
+        )
+        conn.commit()
+        hint_id = int(cursor.lastrowid)
+        return HintResponse(
+            id=hint_id,
+            upsolve_item_id=item_id,
+            hint_order=hint_order,
+            hint_type=payload.hint_type,
+            content=payload.content,
+        )
+    except sqlite3.IntegrityError as exc:
+        conn.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Hint order is already used for this problem.",
+        ) from exc
+    finally:
+        conn.close()
+
+
+@app.put("/hints/{hint_id}", response_model=HintResponse)
+def update_hint(hint_id: int, payload: UpdateHintRequest) -> HintResponse:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, upsolve_item_id, hint_order, hint_type, content FROM problem_hints WHERE id = ?",
+            (hint_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hint not found.")
+
+        new_type = payload.hint_type if payload.hint_type is not None else row["hint_type"]
+        new_content = payload.content if payload.content is not None else row["content"]
+        conn.execute(
+            "UPDATE problem_hints SET hint_type = ?, content = ? WHERE id = ?",
+            (new_type, new_content, hint_id),
+        )
+        conn.commit()
+        return HintResponse(
+            id=row["id"],
+            upsolve_item_id=row["upsolve_item_id"],
+            hint_order=row["hint_order"],
+            hint_type=new_type,
+            content=new_content,
+        )
+    finally:
+        conn.close()
+
+
+@app.delete("/hints/{hint_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_hint(hint_id: int) -> None:
+    conn = get_connection()
+    try:
+        cursor = conn.execute("DELETE FROM problem_hints WHERE id = ?", (hint_id,))
+        conn.commit()
+        if cursor.rowcount == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Hint not found.")
+    finally:
+        conn.close()
+
+
+@app.get("/queue", response_model=DailyQueueResponse)
+def get_daily_queue() -> DailyQueueResponse:
+    now = _utc_now()
+    now_iso = _format_iso_utc(now)
+    today_start_iso = _format_iso_utc(now.replace(hour=0, minute=0, second=0, microsecond=0))
+
+    conn = get_connection()
+    try:
+        sync_row = conn.execute(
+            """
+            SELECT current_rating, daily_review_cap
+            FROM sync_state
+            ORDER BY CASE WHEN handle = '_local' THEN 1 ELSE 0 END ASC, last_synced_at DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        daily_cap = int(sync_row["daily_review_cap"]) if sync_row is not None else 3
+        current_rating = sync_row["current_rating"] if sync_row is not None else None
+
+        reviewed_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM review_logs WHERE reviewed_at >= ?",
+            (today_start_iso,),
+        ).fetchone()
+        reviewed_today = int(reviewed_row["cnt"])
+        remaining_quota = max(0, daily_cap - reviewed_today)
+
+        due_rows = conn.execute(
+            f"""
+            {ITEM_SELECT_SQL}
+            WHERE u.status IN ('to_upsolve', 'reviewing')
+              AND (u.next_due_at IS NULL OR u.next_due_at <= ?)
+            """,
+            (now_iso,),
+        ).fetchall()
+
+        scored_rows: list[tuple[float, float, str, sqlite3.Row]] = []
+        for row in due_rows:
+            if row["next_due_at"]:
+                due_dt = _parse_iso_utc(row["next_due_at"])
+                overdue_days = max(0.0, (now - due_dt).total_seconds() / 86400.0)
+            else:
+                overdue_days = 0.0
+            priority = compute_queue_priority(
+                overdue_days=overdue_days,
+                lapses=int(row["sr_lapses"]),
+                problem_rating=row["rating"],
+                current_rating=current_rating,
+                priority_boost=int(row["priority_boost"]),
+            )
+            scored_rows.append((priority, overdue_days, row["created_at"], row))
+
+        scored_rows.sort(key=lambda entry: (-entry[0], entry[2], entry[3]["id"]))
+        selected = scored_rows[:remaining_quota]
+
+        problem_ids = [int(entry[3]["problem_id"]) for entry in selected]
+        item_ids = [int(entry[3]["id"]) for entry in selected]
+        tags_map = _fetch_tags_map(conn, problem_ids)
+        hints_map = _fetch_hints_map(conn, item_ids)
+
+        queue_items: list[QueueItemResponse] = []
+        for priority, overdue_days, _created_at, row in selected:
+            base = _row_to_item(row, tags_map.get(int(row["problem_id"]), []))
+            queue_items.append(
+                QueueItemResponse(
+                    **base.model_dump(),
+                    priority_score=priority,
+                    overdue_days=round(overdue_days, 2),
+                    hints=hints_map.get(int(row["id"]), []),
+                )
+            )
+
+        return DailyQueueResponse(
+            daily_review_cap=daily_cap,
+            reviewed_today=reviewed_today,
+            remaining_quota=remaining_quota,
+            total_due=len(due_rows),
+            items=queue_items,
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/items/{item_id}/review", response_model=ReviewResponse)
+def submit_item_review(item_id: int, payload: CreateReviewRequest) -> ReviewResponse:
+    now = _utc_now()
+    now_iso = _format_iso_utc(now)
+
+    conn = get_connection()
+    try:
+        row = conn.execute(f"{ITEM_SELECT_SQL} WHERE u.id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
+
+        prev_state = SRState(
+            repetitions=int(row["sr_repetitions"]),
+            interval_days=float(row["sr_interval_days"]),
+            ease_factor=float(row["sr_ease_factor"]),
+            lapses=int(row["sr_lapses"]),
+        )
+        result = compute_next_review(
+            state=prev_state,
+            quality_raw=payload.quality_raw,
+            review_mode=payload.review_mode,
+            root_cause=row["root_cause"],
+            hints_used=payload.hints_used,
+            used_solution_outline=payload.used_solution_outline,
+            now=now,
+        )
+        next_due_iso = _format_iso_utc(result.next_due_at)
+        next_status = "reviewing" if row["status"] == "to_upsolve" else row["status"]
+
+        conn.execute(
+            """
+            UPDATE upsolve_items
+            SET status = ?,
+                sr_repetitions = ?,
+                sr_interval_days = ?,
+                sr_ease_factor = ?,
+                sr_lapses = ?,
+                last_reviewed_at = ?,
+                next_due_at = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                next_status,
+                result.state.repetitions,
+                result.state.interval_days,
+                result.state.ease_factor,
+                result.state.lapses,
+                now_iso,
+                next_due_iso,
+                now_iso,
+                item_id,
+            ),
+        )
+
+        log_cursor = conn.execute(
+            """
+            INSERT INTO review_logs (
+                upsolve_item_id,
+                reviewed_at,
+                review_mode,
+                quality_raw,
+                quality_eff,
+                hints_used,
+                used_solution_outline,
+                solve_minutes,
+                prev_interval_days,
+                new_interval_days,
+                prev_ease_factor,
+                new_ease_factor,
+                notes
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item_id,
+                now_iso,
+                payload.review_mode,
+                payload.quality_raw,
+                result.quality_eff,
+                payload.hints_used,
+                1 if payload.used_solution_outline else 0,
+                payload.solve_minutes,
+                prev_state.interval_days,
+                result.state.interval_days,
+                prev_state.ease_factor,
+                result.state.ease_factor,
+                payload.notes,
+            ),
+        )
+        review_log_id = int(log_cursor.lastrowid)
+        conn.commit()
+
+        updated_row = conn.execute(f"{ITEM_SELECT_SQL} WHERE u.id = ?", (item_id,)).fetchone()
+        tags_map = _fetch_tags_map(conn, [int(updated_row["problem_id"])])
+        updated_item = _row_to_item(updated_row, tags_map.get(int(updated_row["problem_id"]), []))
+
+        return ReviewResponse(
+            review_log_id=review_log_id,
+            item=updated_item,
+            quality_raw=payload.quality_raw,
+            quality_eff=result.quality_eff,
+            prev_interval_days=prev_state.interval_days,
+            new_interval_days=result.state.interval_days,
+            prev_ease_factor=prev_state.ease_factor,
+            new_ease_factor=result.state.ease_factor,
+            next_due_at=next_due_iso,
+            suggest_mastered=result.suggest_mastered,
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/sync/state", response_model=SyncStateResponse | None)
+def get_sync_state() -> SyncStateResponse | None:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT handle, current_rating, last_submission_id, daily_review_cap, last_synced_at
+            FROM sync_state
+            WHERE handle != '_local'
+            ORDER BY last_synced_at DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row is None:
+            return None
+        return SyncStateResponse(
+            handle=row["handle"],
+            current_rating=row["current_rating"],
+            last_submission_id=row["last_submission_id"],
+            daily_review_cap=row["daily_review_cap"],
+            last_synced_at=row["last_synced_at"],
+        )
+    finally:
+        conn.close()
+
+
+@app.patch("/sync/settings", response_model=SettingsResponse)
+def update_sync_settings(payload: UpdateSettingsRequest) -> SettingsResponse:
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            """
+            SELECT handle
+            FROM sync_state
+            WHERE handle != '_local'
+            ORDER BY last_synced_at DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        if row is not None:
+            conn.execute(
+                "UPDATE sync_state SET daily_review_cap = ? WHERE handle = ?",
+                (payload.daily_review_cap, row["handle"]),
+            )
+        else:
+            conn.execute(
+                """
+                INSERT INTO sync_state (handle, daily_review_cap)
+                VALUES ('_local', ?)
+                ON CONFLICT(handle) DO UPDATE SET
+                    daily_review_cap = excluded.daily_review_cap
+                """,
+                (payload.daily_review_cap,),
+            )
+        conn.commit()
+        return SettingsResponse(daily_review_cap=payload.daily_review_cap)
+    finally:
+        conn.close()
+
+
+@app.post("/sync", response_model=SyncResponse)
+def sync_codeforces(
+    payload: SyncRequest,
+    cf_client: CodeforcesClient = Depends(get_cf_client),
+) -> SyncResponse:
+    conn = get_connection()
+    try:
+        summary = sync_handle(conn, payload.handle, cf_client=cf_client)
+        return SyncResponse(
+            handle=summary.handle,
+            current_rating=summary.current_rating,
+            last_submission_id=summary.last_submission_id,
+            last_synced_at=summary.last_synced_at,
+            fetched_submissions=summary.fetched_submissions,
+            new_submissions=summary.new_submissions,
+            new_upsolve_items=summary.new_upsolve_items,
+            updated_ratings=summary.updated_ratings,
+            newly_ac_count=summary.newly_ac_count,
+        )
+    except SyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    finally:
+        conn.close()
