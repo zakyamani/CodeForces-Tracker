@@ -448,6 +448,44 @@ class RecommendationActionResponse(BaseModel):
     replacement: RecommendationItemResponse | None = None
 
 
+SessionType = Literal["speed_drill", "mashup", "virtual_contest"]
+
+
+class SessionProblemRef(BaseModel):
+    contest_id: int
+    index: str
+    name: str
+    rating: int | None = None
+    url: str
+    solved: bool = False
+
+
+class CreateSessionRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=120)
+    session_type: SessionType = "mashup"
+    duration_min: int = Field(default=45, ge=5, le=300)
+    problem_count: int = Field(default=3, ge=1, le=6)
+    focus_tag: str | None = Field(default=None, max_length=64)
+    target_rating: int | None = Field(default=None, ge=800, le=3500)
+
+
+class UpdateSessionRequest(BaseModel):
+    problem_refs: list[SessionProblemRef] | None = None
+    reflection: str | None = Field(default=None, max_length=4000)
+    ended_at: str | None = None
+
+
+class TrainingSessionResponse(BaseModel):
+    id: int
+    title: str
+    session_type: SessionType
+    duration_min: int
+    started_at: str | None
+    ended_at: str | None
+    problem_refs: list[SessionProblemRef]
+    reflection: str
+
+
 class SyncRequest(BaseModel):
     handle: str = Field(..., min_length=1, max_length=64)
 

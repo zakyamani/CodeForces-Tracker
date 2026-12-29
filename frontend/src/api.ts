@@ -20,10 +20,13 @@ import type {
   ReviewPayload,
   ReviewResult,
   RootCause,
+  SessionProblemRef,
+  SessionType,
   SubmissionHeatmapCellDetailResponse,
   SubmissionHeatmapResponse,
   SyncResult,
   SyncState,
+  TrainingSession,
   UndoReviewResponse,
   UpsolveItem,
   WeaknessHeatmapResponse,
@@ -428,4 +431,60 @@ export async function actOnRecommendation(
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
   return response.json() as Promise<RecommendationActionResponse>;
+}
+
+export async function fetchSessions(): Promise<TrainingSession[]> {
+  const response = await fetch(`${API_BASE}/sessions`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<TrainingSession[]>;
+}
+
+export async function createSession(payload: {
+  title?: string;
+  session_type: SessionType;
+  duration_min: number;
+  problem_count: number;
+  focus_tag?: string;
+  target_rating?: number;
+}): Promise<TrainingSession> {
+  const response = await fetch(`${API_BASE}/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<TrainingSession>;
+}
+
+export async function updateSession(
+  sessionId: number,
+  payload: {
+    problem_refs?: SessionProblemRef[];
+    reflection?: string;
+    ended_at?: string;
+  }
+): Promise<TrainingSession> {
+  const response = await fetch(`${API_BASE}/sessions/${sessionId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<TrainingSession>;
+}
+
+export async function checkSessionAc(sessionId: number): Promise<TrainingSession> {
+  const response = await fetch(`${API_BASE}/sessions/${sessionId}/check-ac`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<TrainingSession>;
 }

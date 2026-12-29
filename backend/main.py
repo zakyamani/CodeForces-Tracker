@@ -26,6 +26,7 @@ from .schemas import (
     CreateHintRequest,
     CreateItemRequest,
     CreateReviewRequest,
+    CreateSessionRequest,
     DailyQueueResponse,
     DiagnosticsResponse,
     HealthResponse,
@@ -46,6 +47,7 @@ from .schemas import (
     ReviewResponse,
     RootCause,
     RootCauseStat,
+    SessionProblemRef,
     SettingsResponse,
     StatusCounts,
     SubmissionHeatmapCell,
@@ -55,9 +57,11 @@ from .schemas import (
     SyncRequest,
     SyncResponse,
     SyncStateResponse,
+    TrainingSessionResponse,
     UndoReviewResponse,
     UpdateHintRequest,
     UpdateItemRequest,
+    UpdateSessionRequest,
     UpdateSettingsRequest,
     UpdateStatusRequest,
     UpsolveItemResponse,
@@ -1843,6 +1847,246 @@ def post_recommendation_action(
         return RecommendationActionResponse(**result)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+def _row_to_session(row: sqlite3.Row) -> TrainingSessionResponse:
+    raw_refs = json.loads(row["problem_refs"] or "[]")
+    refs = [SessionProblemRef(**entry) for entry in raw_refs]
+    return TrainingSessionResponse(
+        id=int(row["id"]),
+        title=str(row["title"]),
+        session_type=row["session_type"],
+        duration_min=int(row["duration_min"]),
+        started_at=row["started_at"],
+        ended_at=row["ended_at"],
+        problem_refs=refs,
+        reflection=str(row["reflection"] or ""),
+    )
+
+
+@app.get("/sessions", response_model=list[TrainingSessionResponse])
+def list_training_sessions() -> list[TrainingSessionResponse]:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            """
+            SELECT id, title, session_type, duration_min, started_at, ended_at, problem_refs, reflection
+            FROM training_sessions
+            ORDER BY id DESC
+            """
+        ).fetchall()
+        return [_row_to_session(r) for r in rows]
+    finally:
+        conn.close()
+
+
+@app.post("/sessions", response_model=TrainingSessionResponse, status_code=status.HTTP_201_CREATED)
+def create_training_session(payload: CreateSessionRequest) -> TrainingSessionResponse:
+    now_iso = _utc_now_iso()
+    conn = get_connection()
+    try:
+        # Determine target rating
+        state_row = conn.execute(
+            """
+            SELECT current_rating, target_rating
+            FROM sync_state
+            ORDER BY CASE WHEN handle = '_local' THEN 1 ELSE 0 END ASC, last_synced_at DESC
+            LIMIT 1
+            """
+        ).fetchone()
+        base_rating = 1400
+        if payload.target_rating is not None:
+            base_rating = payload.target_rating
+        elif state_row is not None and state_row["current_rating"] is not None:
+            base_rating = (int(state_row["current_rating"]) // 100) * 100
+
+        min_r = max(800, base_rating - (200 if payload.session_type == "speed_drill" else 100))
+        max_r = base_rating + (0 if payload.session_type == "speed_drill" else 200)
+
+        # Exclude already AC problems
+        ac_rows = conn.execute(
+            """
+            SELECT DISTINCT p.contest_id, UPPER(p.problem_index) AS idx
+            FROM cf_submissions s
+            JOIN problems p ON p.id = s.problem_id
+            WHERE s.verdict = 'OK' AND p.contest_id IS NOT NULL AND p.problem_index IS NOT NULL
+            """
+        ).fetchall()
+        ac_keys = {(int(r["contest_id"]), str(r["idx"])) for r in ac_rows}
+
+        focus_tag = payload.focus_tag.strip() if payload.focus_tag and payload.focus_tag.strip() else None
+        if focus_tag:
+            rows = conn.execute(
+                """
+                SELECT cp.contest_id, cp.problem_index, cp.name, cp.rating, cp.url
+                FROM cf_catalog_problems cp
+                JOIN cf_catalog_tags ct
+                  ON ct.contest_id = cp.contest_id
+                 AND cp.problem_index = ct.problem_index
+                WHERE LOWER(ct.tag) = LOWER(?)
+                  AND cp.rating IS NOT NULL
+                  AND cp.rating >= ?
+                  AND cp.rating <= ?
+                ORDER BY cp.solved_count DESC
+                LIMIT 60
+                """,
+                (focus_tag, min_r, max_r),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                """
+                SELECT contest_id, problem_index, name, rating, url
+                FROM cf_catalog_problems
+                WHERE rating IS NOT NULL
+                  AND rating >= ?
+                  AND rating <= ?
+                ORDER BY solved_count DESC
+                LIMIT 60
+                """,
+                (min_r, max_r),
+            ).fetchall()
+
+        picked_refs: list[dict[str, object]] = []
+        seen_keys: set[tuple[int, str]] = set()
+        for r in rows:
+            cid = int(r["contest_id"])
+            idx = str(r["problem_index"]).upper()
+            if (cid, idx) in ac_keys or (cid, idx) in seen_keys:
+                continue
+            seen_keys.add((cid, idx))
+            picked_refs.append(
+                {
+                    "contest_id": cid,
+                    "index": idx,
+                    "name": str(r["name"]),
+                    "rating": r["rating"],
+                    "url": str(r["url"]),
+                    "solved": False,
+                }
+            )
+            if len(picked_refs) >= payload.problem_count:
+                break
+
+        if not picked_refs:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="No unsolved catalog problems found for this session filter. Sync catalog or widen rating/tag.",
+            )
+
+        type_label = {
+            "speed_drill": "Speed Drill",
+            "mashup": "Mini-Mashup",
+            "virtual_contest": "Virtual Contest",
+        }[payload.session_type]
+        title = (
+            payload.title.strip()
+            if payload.title and payload.title.strip()
+            else f"{type_label} ({payload.duration_min}m){f' · {focus_tag}' if focus_tag else ''}"
+        )
+
+        cur = conn.execute(
+            """
+            INSERT INTO training_sessions (
+                title, session_type, duration_min, started_at, ended_at, problem_refs, reflection
+            )
+            VALUES (?, ?, ?, ?, NULL, ?, '')
+            """,
+            (title, payload.session_type, payload.duration_min, now_iso, json.dumps(picked_refs)),
+        )
+        session_id = int(cur.lastrowid)
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, title, session_type, duration_min, started_at, ended_at, problem_refs, reflection FROM training_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return _row_to_session(row)
+    finally:
+        conn.close()
+
+
+@app.patch("/sessions/{session_id}", response_model=TrainingSessionResponse)
+def update_training_session(
+    session_id: int, payload: UpdateSessionRequest
+) -> TrainingSessionResponse:
+    conn = get_connection()
+    try:
+        existing = conn.execute(
+            "SELECT * FROM training_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+
+        fields = payload.model_fields_set
+        new_refs = (
+            json.dumps([ref.model_dump() for ref in payload.problem_refs])
+            if "problem_refs" in fields and payload.problem_refs is not None
+            else existing["problem_refs"]
+        )
+        new_reflection = (
+            (payload.reflection or "").strip()
+            if "reflection" in fields
+            else existing["reflection"]
+        )
+        new_ended_at = payload.ended_at if "ended_at" in fields else existing["ended_at"]
+
+        conn.execute(
+            """
+            UPDATE training_sessions
+            SET problem_refs = ?, reflection = ?, ended_at = ?
+            WHERE id = ?
+            """,
+            (new_refs, new_reflection, new_ended_at, session_id),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, title, session_type, duration_min, started_at, ended_at, problem_refs, reflection FROM training_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return _row_to_session(row)
+    finally:
+        conn.close()
+
+
+@app.post("/sessions/{session_id}/check-ac", response_model=TrainingSessionResponse)
+def check_session_ac(session_id: int) -> TrainingSessionResponse:
+    conn = get_connection()
+    try:
+        existing = conn.execute(
+            "SELECT * FROM training_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        if existing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+
+        refs = json.loads(existing["problem_refs"] or "[]")
+        ac_rows = conn.execute(
+            """
+            SELECT DISTINCT p.contest_id, UPPER(p.problem_index) AS idx
+            FROM cf_submissions s
+            JOIN problems p ON p.id = s.problem_id
+            WHERE s.verdict = 'OK' AND p.contest_id IS NOT NULL AND p.problem_index IS NOT NULL
+            """
+        ).fetchall()
+        ac_keys = {(int(r["contest_id"]), str(r["idx"])) for r in ac_rows}
+
+        for ref in refs:
+            key = (int(ref["contest_id"]), str(ref["index"]).upper())
+            if key in ac_keys:
+                ref["solved"] = True
+
+        conn.execute(
+            "UPDATE training_sessions SET problem_refs = ? WHERE id = ?",
+            (json.dumps(refs), session_id),
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT id, title, session_type, duration_min, started_at, ended_at, problem_refs, reflection FROM training_sessions WHERE id = ?",
+            (session_id,),
+        ).fetchone()
+        return _row_to_session(row)
     finally:
         conn.close()
 

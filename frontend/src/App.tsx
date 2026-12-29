@@ -15,6 +15,7 @@ import { AnalyticsSummary } from "./components/AnalyticsSummary";
 import { DailyQueue } from "./components/DailyQueue";
 import { DiagnosticsPanels } from "./components/DiagnosticsPanels";
 import { FilterBar } from "./components/FilterBar";
+import { MiniMashupPanel } from "./components/MiniMashupPanel";
 import { ProblemList } from "./components/ProblemList";
 import { QuickAddForm } from "./components/QuickAddForm";
 import { RecommendTab } from "./components/RecommendTab";
@@ -469,13 +470,19 @@ export function App() {
             }
           />
         ) : activeTab === "recommend" ? (
-          <RecommendTab
-            recs={recs}
-            generating={generatingRecs}
-            onGenerate={handleGenerateRecs}
-            onActionDone={refreshAllData}
-            onGoToDiagnose={() => setActiveTab("diagnose")}
-          />
+          <>
+            <RecommendTab
+              recs={recs}
+              generating={generatingRecs}
+              onGenerate={handleGenerateRecs}
+              onActionDone={refreshAllData}
+              onGoToDiagnose={() => setActiveTab("diagnose")}
+            />
+            <MiniMashupPanel
+              availableTags={summary?.available_tags ?? []}
+              catalogReady={(recs?.catalog_count ?? 0) > 0}
+            />
+          </>
         ) : activeTab === "queue" ? (
           <DailyQueue
             queue={queue}

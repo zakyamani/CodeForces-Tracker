@@ -132,7 +132,7 @@ class CodeforcesClient:
         return result if isinstance(result, list) else []
 
     def fetch_problemset_problems(self) -> dict[str, Any]:
-        result = self._request("problemset.problems", {})
+        result = self._request("problemset.problems", {"lang": "en"})
         return result if isinstance(result, dict) else {"problems": [], "problemStatistics": []}
 
 

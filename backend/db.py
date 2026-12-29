@@ -158,6 +158,17 @@ CREATE TABLE IF NOT EXISTS recommendations (
         REFERENCES cf_catalog_problems(contest_id, problem_index)
 );
 
+CREATE TABLE IF NOT EXISTS training_sessions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    title           TEXT NOT NULL,
+    session_type    TEXT NOT NULL CHECK (session_type IN ('speed_drill', 'mashup', 'virtual_contest')),
+    duration_min    INTEGER NOT NULL,
+    started_at      TEXT,
+    ended_at        TEXT,
+    problem_refs    TEXT NOT NULL,
+    reflection      TEXT NOT NULL DEFAULT ''
+);
+
 CREATE INDEX IF NOT EXISTS idx_upsolve_due ON upsolve_items(status, next_due_at);
 CREATE INDEX IF NOT EXISTS idx_problem_tags_tag ON problem_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_subs_problem_verdict ON cf_submissions(problem_id, verdict, submitted_at DESC);

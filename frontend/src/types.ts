@@ -464,6 +464,34 @@ export const RECOMMENDATION_MODE_LABELS: Record<RecommendationMode, string> = {
   mashup: "Mashup",
 };
 
+export type SessionType = "speed_drill" | "mashup" | "virtual_contest";
+
+export interface SessionProblemRef {
+  contest_id: number;
+  index: string;
+  name: string;
+  rating: number | null;
+  url: string;
+  solved: boolean;
+}
+
+export interface TrainingSession {
+  id: number;
+  title: string;
+  session_type: SessionType;
+  duration_min: number;
+  started_at: string | null;
+  ended_at: string | null;
+  problem_refs: SessionProblemRef[];
+  reflection: string;
+}
+
+export const SESSION_TYPE_LABELS: Record<SessionType, string> = {
+  speed_drill: "Speed Drill",
+  mashup: "Mini-Mashup",
+  virtual_contest: "Virtual Contest",
+};
+
 export const ROOT_CAUSE_OPTIONS: { value: RootCause; label: string }[] = [
   { value: "observation", label: "Observation" },
   { value: "edge_case", label: "Edge Case" },
