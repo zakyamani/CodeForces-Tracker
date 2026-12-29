@@ -1,25 +1,36 @@
 from __future__ import annotations
 
+import asyncio
+import json
 import sqlite3
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 
 from .cf_sync import CodeforcesClient, SyncError, sync_handle
+from .companion import CompanionEventHub, CompanionListenerManager
 from .db import get_connection, init_db
 from .schemas import (
     AnalyticsSummaryResponse,
+    CompanionStatusResponse,
     CreateHintRequest,
     CreateItemRequest,
     CreateReviewRequest,
     DailyQueueResponse,
     HealthResponse,
+    HeatmapCell,
+    HeatmapCellDetailResponse,
     HintResponse,
+    IntervalPreviewEntry,
+    IntervalPreviewResponse,
     ItemSource,
     ItemStatus,
     QueueItemResponse,
+    RatingBand,
+    ReviewMode,
     ReviewResponse,
     RootCause,
     RootCauseStat,
@@ -28,11 +39,13 @@ from .schemas import (
     SyncRequest,
     SyncResponse,
     SyncStateResponse,
+    UndoReviewResponse,
     UpdateHintRequest,
     UpdateItemRequest,
     UpdateSettingsRequest,
     UpdateStatusRequest,
     UpsolveItemResponse,
+    WeaknessHeatmapResponse,
     WeakTagStat,
 )
 from .sr import SRState, compute_next_review, compute_queue_priority
@@ -42,10 +55,15 @@ ITEM_SELECT_SQL = """
     SELECT
         u.id,
         u.problem_id,
+        p.platform,
+        p.external_id,
         p.contest_id,
         p.problem_index,
         p.name,
         p.rating,
+        p.group_name,
+        p.time_limit_ms,
+        p.memory_limit_mb,
         p.url,
         u.source,
         u.status,
@@ -131,17 +149,44 @@ def _fetch_hints_map(
     return hints_map
 
 
+def _format_problem_code(
+    platform: str,
+    contest_id: int | None,
+    problem_index: str | None,
+    external_id: str | None,
+) -> str:
+    if platform in ("codeforces", "codeforces_gym") and contest_id is not None and problem_index:
+        return f"{contest_id}{problem_index}"
+    if platform == "cses" and problem_index:
+        return f"CSES-{problem_index}"
+    if platform == "atcoder" and external_id:
+        parts = external_id.split(":")
+        return parts[-1].upper() if len(parts) >= 3 else external_id.upper()
+    if platform == "tlx" and problem_index:
+        return problem_index.upper()
+    if external_id:
+        return external_id.upper()[:16]
+    return "EXT"
+
+
 def _row_to_item(row: sqlite3.Row, tags: list[str] | None = None) -> UpsolveItemResponse:
+    platform = row["platform"]
+    external_id = row["external_id"]
     contest_id = row["contest_id"]
     problem_index = row["problem_index"]
     return UpsolveItemResponse(
         id=row["id"],
         problem_id=row["problem_id"],
+        platform=platform,
+        external_id=external_id,
         contest_id=contest_id,
         problem_index=problem_index,
-        code=f"{contest_id}{problem_index}",
+        code=_format_problem_code(platform, contest_id, problem_index, external_id),
         name=row["name"],
         rating=row["rating"],
+        group_name=row["group_name"],
+        time_limit_ms=row["time_limit_ms"],
+        memory_limit_mb=row["memory_limit_mb"],
         url=row["url"],
         source=row["source"],
         status=row["status"],
@@ -161,6 +206,10 @@ def _row_to_item(row: sqlite3.Row, tags: list[str] | None = None) -> UpsolveItem
     )
 
 
+companion_hub = CompanionEventHub()
+companion_listener = CompanionListenerManager(get_connection, companion_hub)
+
+
 def get_cf_client() -> CodeforcesClient:
     return CodeforcesClient()
 
@@ -168,7 +217,11 @@ def get_cf_client() -> CodeforcesClient:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    companion_listener.start()
+    try:
+        yield
+    finally:
+        companion_listener.stop()
 
 
 app = FastAPI(
@@ -220,9 +273,10 @@ def create_item(payload: CreateItemRequest) -> UpsolveItemResponse:
 
     conn = get_connection()
     try:
+        external_id = f"cf:{parsed.contest_id}:{parsed.problem_index}"
         existing_problem = conn.execute(
-            "SELECT id, name, rating FROM problems WHERE contest_id = ? AND problem_index = ?",
-            (parsed.contest_id, parsed.problem_index),
+            "SELECT id, name, rating FROM problems WHERE platform = 'codeforces' AND (external_id = ? OR (contest_id = ? AND problem_index = ?))",
+            (external_id, parsed.contest_id, parsed.problem_index),
         ).fetchone()
         if existing_problem is not None:
             problem_id = int(existing_problem["id"])
@@ -245,10 +299,11 @@ def create_item(payload: CreateItemRequest) -> UpsolveItemResponse:
         else:
             cursor = conn.execute(
                 """
-                INSERT INTO problems (contest_id, problem_index, name, rating, url)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO problems (platform, external_id, contest_id, problem_index, name, rating, url)
+                VALUES ('codeforces', ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    external_id,
                     parsed.contest_id,
                     parsed.problem_index,
                     problem_name,
@@ -409,7 +464,7 @@ def get_analytics_summary() -> AnalyticsSummaryResponse:
         ]
 
         reviews_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM review_logs WHERE reviewed_at >= ?",
+            "SELECT COUNT(*) AS cnt FROM review_logs WHERE reviewed_at >= ? AND reverted_at IS NULL",
             (seven_days_ago_iso,),
         ).fetchone()
         reviews_last_7_days = int(reviews_row["cnt"])
@@ -431,6 +486,243 @@ def get_analytics_summary() -> AnalyticsSummaryResponse:
             root_cause_counts=root_cause_counts,
             top_weak_tags=top_weak_tags,
             available_tags=available_tags,
+        )
+    finally:
+        conn.close()
+
+
+RATING_BAND_ORDER: list[RatingBand] = [
+    "lt_1400",
+    "1400_1599",
+    "1600_1799",
+    "1800_1999",
+    "gte_2000",
+    "unrated",
+]
+BAYES_ALPHA = 3.0
+FALLBACK_PRIOR_LAPSE = 0.25
+FALLBACK_PRIOR_DEFICIT = 0.35
+
+RATING_BAND_CASE_SQL = """
+    CASE
+        WHEN p.rating IS NULL THEN 'unrated'
+        WHEN p.rating < 1400 THEN 'lt_1400'
+        WHEN p.rating < 1600 THEN '1400_1599'
+        WHEN p.rating < 1800 THEN '1600_1799'
+        WHEN p.rating < 2000 THEN '1800_1999'
+        ELSE 'gte_2000'
+    END
+"""
+
+
+def _confidence_for_reviews(review_count: int) -> str:
+    if review_count == 0:
+        return "none"
+    if review_count < 3:
+        return "low"
+    if review_count <= 7:
+        return "medium"
+    return "high"
+
+
+@app.get("/analytics/weakness-heatmap", response_model=WeaknessHeatmapResponse)
+def get_weakness_heatmap(
+    window_days: int | None = Query(default=None, ge=1, le=365),
+) -> WeaknessHeatmapResponse:
+    cutoff_iso: str | None = None
+    if window_days is not None:
+        cutoff_iso = _format_iso_utc(_utc_now() - timedelta(days=window_days))
+
+    conn = get_connection()
+    try:
+        # 1) Global priors (L0, D0) from active review_logs (reverted_at IS NULL)
+        if cutoff_iso is not None:
+            prior_row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_reviews,
+                    COALESCE(SUM(CASE WHEN quality_eff < 3 THEN 1 ELSE 0 END), 0) AS total_lapses,
+                    COALESCE(SUM((5.0 - quality_eff) / 5.0), 0.0) AS total_deficit
+                FROM review_logs
+                WHERE reverted_at IS NULL AND reviewed_at >= ?
+                """,
+                (cutoff_iso,),
+            ).fetchone()
+        else:
+            prior_row = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total_reviews,
+                    COALESCE(SUM(CASE WHEN quality_eff < 3 THEN 1 ELSE 0 END), 0) AS total_lapses,
+                    COALESCE(SUM((5.0 - quality_eff) / 5.0), 0.0) AS total_deficit
+                FROM review_logs
+                WHERE reverted_at IS NULL
+                """
+            ).fetchone()
+
+        global_reviews = int(prior_row["total_reviews"])
+        if global_reviews > 0:
+            prior_lapse = float(prior_row["total_lapses"]) / global_reviews
+            prior_deficit = float(prior_row["total_deficit"]) / global_reviews
+        else:
+            prior_lapse = FALLBACK_PRIOR_LAPSE
+            prior_deficit = FALLBACK_PRIOR_DEFICIT
+
+        # 2) CTE query combining backlog counts and active review metrics per (tag, rating_band)
+        review_filter_sql = "AND rl.reviewed_at >= ?" if cutoff_iso is not None else ""
+        query_params: tuple[object, ...] = (cutoff_iso,) if cutoff_iso is not None else ()
+
+        rows = conn.execute(
+            f"""
+            WITH tagged_items AS (
+                SELECT
+                    u.id AS item_id,
+                    u.status AS status,
+                    pt.tag AS tag,
+                    {RATING_BAND_CASE_SQL} AS rating_band
+                FROM upsolve_items u
+                JOIN problems p ON p.id = u.problem_id
+                JOIN problem_tags pt ON pt.problem_id = p.id
+            ),
+            item_stats AS (
+                SELECT
+                    tag,
+                    rating_band,
+                    COUNT(DISTINCT item_id) AS total_items,
+                    COUNT(DISTINCT CASE WHEN status = 'to_upsolve' THEN item_id END) AS to_upsolve_count
+                FROM tagged_items
+                GROUP BY tag, rating_band
+            ),
+            review_stats AS (
+                SELECT
+                    ti.tag,
+                    ti.rating_band,
+                    COUNT(rl.id) AS review_count,
+                    COALESCE(SUM(CASE WHEN rl.quality_eff < 3 THEN 1 ELSE 0 END), 0) AS lapse_count,
+                    COALESCE(SUM((5.0 - rl.quality_eff) / 5.0), 0.0) AS deficit_sum
+                FROM tagged_items ti
+                JOIN review_logs rl ON rl.upsolve_item_id = ti.item_id
+                WHERE rl.reverted_at IS NULL {review_filter_sql}
+                GROUP BY ti.tag, ti.rating_band
+            )
+            SELECT
+                ist.tag,
+                ist.rating_band,
+                ist.total_items,
+                ist.to_upsolve_count,
+                COALESCE(rst.review_count, 0) AS review_count,
+                COALESCE(rst.lapse_count, 0) AS lapse_count,
+                COALESCE(rst.deficit_sum, 0.0) AS deficit_sum
+            FROM item_stats ist
+            LEFT JOIN review_stats rst
+                ON rst.tag = ist.tag AND rst.rating_band = ist.rating_band
+            ORDER BY ist.tag ASC, ist.rating_band ASC
+            """,
+            query_params,
+        ).fetchall()
+
+        cells: list[HeatmapCell] = []
+        tag_weight_totals: dict[str, tuple[float, int]] = {}
+
+        for row in rows:
+            tag = str(row["tag"])
+            band = str(row["rating_band"])
+            total_items = int(row["total_items"])
+            to_upsolve_count = int(row["to_upsolve_count"])
+            review_count = int(row["review_count"])
+            lapse_count = int(row["lapse_count"])
+            deficit_sum = float(row["deficit_sum"])
+
+            smoothed_lapse = (lapse_count + BAYES_ALPHA * prior_lapse) / (review_count + BAYES_ALPHA)
+            smoothed_deficit = (deficit_sum + BAYES_ALPHA * prior_deficit) / (review_count + BAYES_ALPHA)
+            backlog_pressure = min(1.0, to_upsolve_count / 5.0)
+            weakness_score = round(
+                100.0 * (0.45 * smoothed_lapse + 0.30 * smoothed_deficit + 0.25 * backlog_pressure),
+                1,
+            )
+
+            cells.append(
+                HeatmapCell(
+                    tag=tag,
+                    rating_band=band,  # type: ignore[arg-type]
+                    total_items=total_items,
+                    to_upsolve_count=to_upsolve_count,
+                    review_count=review_count,
+                    lapse_count=lapse_count,
+                    smoothed_lapse_rate=round(smoothed_lapse, 4),
+                    smoothed_quality_deficit=round(smoothed_deficit, 4),
+                    backlog_pressure=round(backlog_pressure, 4),
+                    weakness_score=weakness_score,
+                    confidence=_confidence_for_reviews(review_count),  # type: ignore[arg-type]
+                )
+            )
+            prev_max, prev_items = tag_weight_totals.get(tag, (0.0, 0))
+            tag_weight_totals[tag] = (max(prev_max, weakness_score), prev_items + total_items)
+
+        sorted_tags = sorted(
+            tag_weight_totals.keys(),
+            key=lambda t: (-tag_weight_totals[t][0], -tag_weight_totals[t][1], t),
+        )
+
+        return WeaknessHeatmapResponse(
+            window_days=window_days,
+            alpha=BAYES_ALPHA,
+            prior_lapse_rate=round(prior_lapse, 4),
+            prior_quality_deficit=round(prior_deficit, 4),
+            rating_bands=RATING_BAND_ORDER,
+            tags=sorted_tags,
+            cells=cells,
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/analytics/weakness-heatmap/cell", response_model=HeatmapCellDetailResponse)
+def get_weakness_heatmap_cell(
+    tag: str = Query(..., min_length=1),
+    rating_band: RatingBand = Query(...),
+    window_days: int | None = Query(default=None, ge=1, le=365),
+) -> HeatmapCellDetailResponse:
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            f"""
+            {ITEM_SELECT_SQL}
+            JOIN problem_tags pt ON pt.problem_id = p.id
+            WHERE LOWER(pt.tag) = LOWER(?)
+              AND ({RATING_BAND_CASE_SQL}) = ?
+            ORDER BY
+                CASE u.status
+                    WHEN 'to_upsolve' THEN 0
+                    WHEN 'reviewing' THEN 1
+                    WHEN 'mastered' THEN 2
+                    ELSE 3
+                END ASC,
+                u.sr_lapses DESC,
+                u.created_at DESC
+            """,
+            (tag.strip(), rating_band),
+        ).fetchall()
+
+        rc_counter: dict[str | None, int] = {}
+        for row in rows:
+            rc = row["root_cause"]
+            rc_counter[rc] = rc_counter.get(rc, 0) + 1
+        root_cause_counts = [
+            RootCauseStat(root_cause=rc, count=cnt)
+            for rc, cnt in sorted(rc_counter.items(), key=lambda kv: (-kv[1], kv[0] or "zzz"))
+        ]
+
+        problem_ids = [int(row["problem_id"]) for row in rows]
+        tags_map = _fetch_tags_map(conn, problem_ids)
+        items = [_row_to_item(row, tags_map.get(int(row["problem_id"]), [])) for row in rows]
+
+        return HeatmapCellDetailResponse(
+            tag=tag.strip(),
+            rating_band=rating_band,
+            window_days=window_days,
+            root_cause_counts=root_cause_counts,
+            items=items,
         )
     finally:
         conn.close()
@@ -611,7 +903,7 @@ def get_daily_queue() -> DailyQueueResponse:
         current_rating = sync_row["current_rating"] if sync_row is not None else None
 
         reviewed_row = conn.execute(
-            "SELECT COUNT(*) AS cnt FROM review_logs WHERE reviewed_at >= ?",
+            "SELECT COUNT(*) AS cnt FROM review_logs WHERE reviewed_at >= ? AND reverted_at IS NULL",
             (today_start_iso,),
         ).fetchone()
         reviewed_today = int(reviewed_row["cnt"])
@@ -673,6 +965,59 @@ def get_daily_queue() -> DailyQueueResponse:
         conn.close()
 
 
+@app.get("/items/{item_id}/preview-intervals", response_model=IntervalPreviewResponse)
+def preview_item_intervals(
+    item_id: int,
+    review_mode: ReviewMode = Query(default="mental"),
+    hints_used: int = Query(default=0, ge=0),
+    used_solution_outline: bool = Query(default=False),
+) -> IntervalPreviewResponse:
+    now = _utc_now()
+    conn = get_connection()
+    try:
+        row = conn.execute(f"{ITEM_SELECT_SQL} WHERE u.id = ?", (item_id,)).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
+
+        state = SRState(
+            repetitions=int(row["sr_repetitions"]),
+            interval_days=float(row["sr_interval_days"]),
+            ease_factor=float(row["sr_ease_factor"]),
+            lapses=int(row["sr_lapses"]),
+        )
+        previews: list[IntervalPreviewEntry] = []
+        for q_raw in range(6):
+            res = compute_next_review(
+                state=state,
+                quality_raw=q_raw,
+                review_mode=review_mode,
+                root_cause=row["root_cause"],
+                hints_used=hints_used,
+                used_solution_outline=used_solution_outline,
+                now=now,
+                use_fuzz=False,
+            )
+            previews.append(
+                IntervalPreviewEntry(
+                    quality_raw=q_raw,
+                    quality_eff=res.quality_eff,
+                    interval_days=res.state.interval_days,
+                    ease_factor=res.state.ease_factor,
+                    is_lapse=res.quality_eff < 3,
+                    suggest_mastered=res.suggest_mastered,
+                )
+            )
+        return IntervalPreviewResponse(
+            item_id=item_id,
+            review_mode=review_mode,
+            hints_used=hints_used,
+            used_solution_outline=used_solution_outline,
+            previews=previews,
+        )
+    finally:
+        conn.close()
+
+
 @app.post("/items/{item_id}/review", response_model=ReviewResponse)
 def submit_item_review(item_id: int, payload: CreateReviewRequest) -> ReviewResponse:
     now = _utc_now()
@@ -684,6 +1029,8 @@ def submit_item_review(item_id: int, payload: CreateReviewRequest) -> ReviewResp
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Problem not found.")
 
+        prev_status = str(row["status"])
+        prev_next_due_at = row["next_due_at"]
         prev_state = SRState(
             repetitions=int(row["sr_repetitions"]),
             interval_days=float(row["sr_interval_days"]),
@@ -700,7 +1047,7 @@ def submit_item_review(item_id: int, payload: CreateReviewRequest) -> ReviewResp
             now=now,
         )
         next_due_iso = _format_iso_utc(result.next_due_at)
-        next_status = "reviewing" if row["status"] == "to_upsolve" else row["status"]
+        next_status = "reviewing" if prev_status == "to_upsolve" else prev_status
 
         conn.execute(
             """
@@ -743,9 +1090,14 @@ def submit_item_review(item_id: int, payload: CreateReviewRequest) -> ReviewResp
                 new_interval_days,
                 prev_ease_factor,
                 new_ease_factor,
+                prev_repetitions,
+                prev_lapses,
+                prev_next_due_at,
+                prev_status,
+                reverted_at,
                 notes
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
             """,
             (
                 item_id,
@@ -760,6 +1112,10 @@ def submit_item_review(item_id: int, payload: CreateReviewRequest) -> ReviewResp
                 result.state.interval_days,
                 prev_state.ease_factor,
                 result.state.ease_factor,
+                prev_state.repetitions,
+                prev_state.lapses,
+                prev_next_due_at,
+                prev_status,
                 payload.notes,
             ),
         )
@@ -781,6 +1137,120 @@ def submit_item_review(item_id: int, payload: CreateReviewRequest) -> ReviewResp
             new_ease_factor=result.state.ease_factor,
             next_due_at=next_due_iso,
             suggest_mastered=result.suggest_mastered,
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/review-logs/{log_id}/undo", response_model=UndoReviewResponse)
+def undo_review_log(log_id: int) -> UndoReviewResponse:
+    now_iso = _utc_now_iso()
+    conn = get_connection()
+    try:
+        log_row = conn.execute(
+            """
+            SELECT
+                id,
+                upsolve_item_id,
+                prev_interval_days,
+                prev_ease_factor,
+                prev_repetitions,
+                prev_lapses,
+                prev_next_due_at,
+                prev_status,
+                reverted_at
+            FROM review_logs
+            WHERE id = ?
+            """,
+            (log_id,),
+        ).fetchone()
+        if log_row is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Review log not found.",
+            )
+        if log_row["reverted_at"] is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This review has already been undone.",
+            )
+
+        item_id = int(log_row["upsolve_item_id"])
+        latest_active = conn.execute(
+            """
+            SELECT id
+            FROM review_logs
+            WHERE upsolve_item_id = ? AND reverted_at IS NULL
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (item_id,),
+        ).fetchone()
+        if latest_active is None or int(latest_active["id"]) != log_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Only the most recent active review for this problem can be undone.",
+            )
+
+        if log_row["prev_repetitions"] is None or log_row["prev_lapses"] is None or log_row["prev_status"] is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This legacy review log lacks snapshot fields required for undo.",
+            )
+
+        prev_active_log = conn.execute(
+            """
+            SELECT reviewed_at
+            FROM review_logs
+            WHERE upsolve_item_id = ? AND reverted_at IS NULL AND id < ?
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (item_id, log_id),
+        ).fetchone()
+        restored_last_reviewed_at = prev_active_log["reviewed_at"] if prev_active_log is not None else None
+
+        conn.execute(
+            """
+            UPDATE review_logs
+            SET reverted_at = ?
+            WHERE id = ?
+            """,
+            (now_iso, log_id),
+        )
+        conn.execute(
+            """
+            UPDATE upsolve_items
+            SET status = ?,
+                sr_repetitions = ?,
+                sr_interval_days = ?,
+                sr_ease_factor = ?,
+                sr_lapses = ?,
+                last_reviewed_at = ?,
+                next_due_at = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                log_row["prev_status"],
+                int(log_row["prev_repetitions"]),
+                float(log_row["prev_interval_days"]),
+                float(log_row["prev_ease_factor"]),
+                int(log_row["prev_lapses"]),
+                restored_last_reviewed_at,
+                log_row["prev_next_due_at"],
+                now_iso,
+                item_id,
+            ),
+        )
+        conn.commit()
+
+        restored_row = conn.execute(f"{ITEM_SELECT_SQL} WHERE u.id = ?", (item_id,)).fetchone()
+        tags_map = _fetch_tags_map(conn, [int(restored_row["problem_id"])])
+        return UndoReviewResponse(
+            reverted_log_id=log_id,
+            reverted_at=now_iso,
+            item=_row_to_item(restored_row, tags_map.get(int(restored_row["problem_id"]), [])),
         )
     finally:
         conn.close()
@@ -869,3 +1339,38 @@ def sync_codeforces(
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     finally:
         conn.close()
+
+
+@app.get("/integrations/companion/status", response_model=CompanionStatusResponse)
+def get_companion_status() -> CompanionStatusResponse:
+    return CompanionStatusResponse(**companion_hub.status_dict())
+
+
+@app.get("/integrations/companion/stream")
+async def stream_companion_events(request: Request) -> StreamingResponse:
+    loop = asyncio.get_running_loop()
+    queue = companion_hub.subscribe(loop)
+
+    async def event_generator():
+        try:
+            yield f"event: connected\ndata: {json.dumps(companion_hub.status_dict())}\n\n"
+            while True:
+                if await request.is_disconnected():
+                    break
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=15.0)
+                    yield f"event: problem\ndata: {json.dumps(event)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            companion_hub.unsubscribe(queue)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )

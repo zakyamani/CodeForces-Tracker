@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
+  COMPANION_STREAM_URL,
   fetchAnalyticsSummary,
+  fetchCompanionStatus,
   fetchHealth,
   fetchItems,
   fetchQueue,
@@ -13,20 +15,31 @@ import { FilterBar } from "./components/FilterBar";
 import { ProblemList } from "./components/ProblemList";
 import { QuickAddForm } from "./components/QuickAddForm";
 import { SyncBar } from "./components/SyncBar";
+import { WeaknessHeatmap } from "./components/WeaknessHeatmap";
 import {
   EMPTY_FILTERS,
+  RATING_BAND_RANGES,
   type AnalyticsSummary as AnalyticsSummaryData,
+  type CompanionProblemEvent,
+  type CompanionStatus,
   type DailyQueue as DailyQueueData,
   type ItemFilters,
   type ProblemHint,
+  type RatingBand,
   type ReviewResult,
   type SyncResult,
   type SyncState,
   type UpsolveItem,
 } from "./types";
 
+interface CompanionBatchToast {
+  batchId: string;
+  count: number;
+  lastName: string;
+}
+
 type ConnectionState = "checking" | "connected" | "offline";
-type ActiveTab = "queue" | "items";
+type ActiveTab = "queue" | "diagnose" | "items";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("queue");
@@ -36,28 +49,36 @@ export function App() {
   const [queue, setQueue] = useState<DailyQueueData | null>(null);
   const [summary, setSummary] = useState<AnalyticsSummaryData | null>(null);
   const [syncState, setSyncState] = useState<SyncState | null>(null);
+  const [companionStatus, setCompanionStatus] = useState<CompanionStatus | null>(null);
+  const [companionToast, setCompanionToast] = useState<CompanionBatchToast | null>(null);
   const [lastReview, setLastReview] = useState<ReviewResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionState>("checking");
+  const toastTimerRef = useRef<number | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [health, itemList, queueData, summaryData, latestSync] = await Promise.all([
-        fetchHealth(),
-        fetchItems(filters),
-        fetchQueue(),
-        fetchAnalyticsSummary(),
-        fetchSyncState(),
-      ]);
+      const [health, itemList, queueData, summaryData, latestSync, compStatus] =
+        await Promise.all([
+          fetchHealth(),
+          fetchItems(filters),
+          fetchQueue(),
+          fetchAnalyticsSummary(),
+          fetchSyncState(),
+          fetchCompanionStatus().catch(() => null),
+        ]);
       setConnection(health.status === "ok" ? "connected" : "offline");
       setItems(itemList);
       setQueue(queueData);
       setSummary(summaryData);
       setSyncState(latestSync);
+      if (compStatus) {
+        setCompanionStatus(compStatus);
+      }
     } catch (err) {
       setConnection("offline");
       if (err instanceof ApiError) {
@@ -113,6 +134,68 @@ export function App() {
     setConnection("connected");
   }, [filters]);
 
+  // Subscribe to Competitive Companion SSE stream for live updates & grouped batch toasts
+  useEffect(() => {
+    if (typeof EventSource === "undefined") {
+      return;
+    }
+    const source = new EventSource(COMPANION_STREAM_URL);
+
+    source.addEventListener("connected", (event) => {
+      try {
+        const statusData = JSON.parse((event as MessageEvent).data) as CompanionStatus;
+        setCompanionStatus(statusData);
+      } catch {
+        // ignore malformed status payloads
+      }
+    });
+
+    source.addEventListener("problem", (event) => {
+      try {
+        const payload = JSON.parse((event as MessageEvent).data) as CompanionProblemEvent;
+        setCompanionStatus((prev) =>
+          prev
+            ? {
+                ...prev,
+                last_captured_at: payload.captured_at,
+                total_captured: prev.total_captured + 1,
+              }
+            : prev
+        );
+        setCompanionToast((prev) => {
+          if (prev && prev.batchId === payload.batch_id) {
+            return {
+              batchId: payload.batch_id,
+              count: prev.count + 1,
+              lastName: payload.name,
+            };
+          }
+          return {
+            batchId: payload.batch_id,
+            count: 1,
+            lastName: payload.name,
+          };
+        });
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+        }
+        toastTimerRef.current = window.setTimeout(() => {
+          setCompanionToast(null);
+        }, 6000);
+        void refreshAllData().catch(() => {});
+      } catch {
+        // ignore malformed problem events
+      }
+    });
+
+    return () => {
+      source.close();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, [refreshAllData]);
+
   function handleCreated() {
     void refreshAllData().catch(() => {});
   }
@@ -149,6 +232,21 @@ export function App() {
     void fetchQueue().then(setQueue).catch(() => {});
   }, []);
 
+  const handlePracticeHeatmapCell = useCallback(
+    (tag: string, ratingBand: RatingBand) => {
+      const range = RATING_BAND_RANGES[ratingBand];
+      const nextFilters: ItemFilters = {
+        ...EMPTY_FILTERS,
+        tag,
+        min_rating: range.min,
+        max_rating: range.max,
+      };
+      setActiveTab("items");
+      void applyFilters(nextFilters);
+    },
+    [applyFilters]
+  );
+
   return (
     <div className="min-h-screen bg-canvas text-ink-primary">
       <header className="border-b border-border-subtle bg-surface">
@@ -163,27 +261,52 @@ export function App() {
               </p>
             </div>
 
-            <div
-              aria-live="polite"
-              className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-surface-elevated px-3 py-1.5 font-mono text-xs text-ink-secondary"
-            >
-              <span
-                aria-hidden="true"
-                className={`h-2 w-2 rounded-full ${
-                  connection === "connected"
-                    ? "bg-accent"
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                aria-live="polite"
+                className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-surface-elevated px-3 py-1.5 font-mono text-xs text-ink-secondary"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`h-2 w-2 rounded-full ${
+                    connection === "connected"
+                      ? "bg-accent"
+                      : connection === "checking"
+                        ? "bg-amber-400"
+                        : "bg-red-400"
+                  }`}
+                />
+                <span>
+                  {connection === "connected"
+                    ? "SQLite connected"
                     : connection === "checking"
-                      ? "bg-amber-400"
-                      : "bg-red-400"
-                }`}
-              />
-              <span>
-                {connection === "connected"
-                  ? "SQLite connected"
-                  : connection === "checking"
-                    ? "Checking API..."
-                    : "API offline"}
-              </span>
+                      ? "Checking API..."
+                      : "API offline"}
+                </span>
+              </div>
+
+              {companionStatus && (
+                <div
+                  title={
+                    companionStatus.running
+                      ? `Competitive Companion listener active on 127.0.0.1:${companionStatus.port}`
+                      : companionStatus.last_error || "Competitive Companion listener stopped"
+                  }
+                  className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-surface-elevated px-3 py-1.5 font-mono text-xs text-ink-secondary"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 rounded-full ${
+                      companionStatus.running ? "bg-accent" : "bg-ink-muted"
+                    }`}
+                  />
+                  <span>
+                    {companionStatus.running
+                      ? `Companion :${companionStatus.port}`
+                      : "Companion off"}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -192,6 +315,31 @@ export function App() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        {companionToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-accent/50 bg-accent-soft px-4 py-3 text-sm text-green-200"
+          >
+            <span>
+              Competitive Companion captured{" "}
+              <strong className="font-mono font-semibold">
+                {companionToast.count === 1
+                  ? companionToast.lastName
+                  : `${companionToast.count} problems`}
+              </strong>
+              .
+            </span>
+            <button
+              type="button"
+              onClick={() => setCompanionToast(null)}
+              className="min-h-8 rounded border border-accent/40 bg-canvas px-2.5 py-1 text-xs text-accent-hover hover:bg-surface"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         <nav
           aria-label="Primary views"
           className="mb-6 flex flex-wrap gap-2 border-b border-border-subtle pb-4"
@@ -212,6 +360,19 @@ export function App() {
                 {queue.remaining_quota}/{queue.daily_review_cap}
               </span>
             )}
+          </button>
+
+          <button
+            type="button"
+            aria-current={activeTab === "diagnose" ? "page" : undefined}
+            onClick={() => setActiveTab("diagnose")}
+            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
+              activeTab === "diagnose"
+                ? "border-accent bg-accent-soft text-accent-hover"
+                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+            }`}
+          >
+            <span>Diagnose</span>
           </button>
 
           <button
@@ -239,11 +400,17 @@ export function App() {
             lastReview={lastReview}
             onRetry={() => void loadData()}
             onReviewed={handleReviewed}
+            onUndone={async () => {
+              setLastReview(null);
+              await refreshAllData();
+            }}
             onHintsUpdated={handleQueueHintsUpdated}
             onSwitchToItems={() => setActiveTab("items")}
             onPromotedMastered={refreshAllData}
             onCapUpdated={refreshAllData}
           />
+        ) : activeTab === "diagnose" ? (
+          <WeaknessHeatmap onPracticeCell={handlePracticeHeatmapCell} />
         ) : (
           <>
             <AnalyticsSummary

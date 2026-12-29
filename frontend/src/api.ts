@@ -1,21 +1,29 @@
 import type {
   AnalyticsSummary,
+  CompanionStatus,
   CreateItemPayload,
   DailyQueue,
   HealthStatus,
   HintType,
+  IntervalPreviewResponse,
   ItemFilters,
   ItemStatus,
   ProblemHint,
+  RatingBand,
+  ReviewMode,
   ReviewPayload,
   ReviewResult,
   RootCause,
   SyncResult,
   SyncState,
+  UndoReviewResponse,
   UpsolveItem,
+  WeaknessHeatmapResponse,
+  HeatmapCellDetailResponse,
 } from "./types";
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "/api";
+export const COMPANION_STREAM_URL = `${API_BASE}/integrations/companion/stream`;
 
 export class ApiError extends Error {
   readonly status: number;
@@ -43,6 +51,14 @@ async function parseErrorMessage(response: Response): Promise<string> {
     // Fallback to HTTP status text when response body is not JSON.
   }
   return `Request failed (${response.status}).`;
+}
+
+export async function fetchCompanionStatus(): Promise<CompanionStatus> {
+  const response = await fetch(`${API_BASE}/integrations/companion/status`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<CompanionStatus>;
 }
 
 export async function fetchHealth(): Promise<HealthStatus> {
@@ -78,6 +94,38 @@ export async function fetchAnalyticsSummary(): Promise<AnalyticsSummary> {
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
   return response.json() as Promise<AnalyticsSummary>;
+}
+
+export async function fetchWeaknessHeatmap(
+  windowDays: number | null
+): Promise<WeaknessHeatmapResponse> {
+  const query = windowDays !== null ? `?window_days=${windowDays}` : "";
+  const response = await fetch(`${API_BASE}/analytics/weakness-heatmap${query}`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<WeaknessHeatmapResponse>;
+}
+
+export async function fetchWeaknessHeatmapCell(
+  tag: string,
+  ratingBand: RatingBand,
+  windowDays: number | null
+): Promise<HeatmapCellDetailResponse> {
+  const params = new URLSearchParams({
+    tag,
+    rating_band: ratingBand,
+  });
+  if (windowDays !== null) {
+    params.set("window_days", String(windowDays));
+  }
+  const response = await fetch(
+    `${API_BASE}/analytics/weakness-heatmap/cell?${params.toString()}`
+  );
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<HeatmapCellDetailResponse>;
 }
 
 export async function createItem(payload: CreateItemPayload): Promise<UpsolveItem> {
@@ -165,6 +213,38 @@ export async function deleteHint(hintId: number): Promise<void> {
   if (!response.ok) {
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
+}
+
+export async function fetchIntervalPreviews(
+  itemId: number,
+  params: {
+    review_mode: ReviewMode;
+    hints_used: number;
+    used_solution_outline: boolean;
+  }
+): Promise<IntervalPreviewResponse> {
+  const query = new URLSearchParams({
+    review_mode: params.review_mode,
+    hints_used: String(params.hints_used),
+    used_solution_outline: String(params.used_solution_outline),
+  });
+  const response = await fetch(
+    `${API_BASE}/items/${itemId}/preview-intervals?${query.toString()}`
+  );
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<IntervalPreviewResponse>;
+}
+
+export async function undoReviewLog(logId: number): Promise<UndoReviewResponse> {
+  const response = await fetch(`${API_BASE}/review-logs/${logId}/undo`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<UndoReviewResponse>;
 }
 
 export async function submitReview(

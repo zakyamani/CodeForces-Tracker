@@ -260,19 +260,20 @@ def sync_handle(
         raw_rating = problem.get("rating")
         problem_rating = int(raw_rating) if isinstance(raw_rating, int) else None
         canonical_url = f"https://codeforces.com/contest/{contest_id}/problem/{normalized_index}"
+        external_id = f"cf:{contest_id}:{normalized_index}"
 
         existing_problem = conn.execute(
-            "SELECT id, name, rating FROM problems WHERE contest_id = ? AND problem_index = ?",
-            (contest_id, normalized_index),
+            "SELECT id, name, rating FROM problems WHERE platform = 'codeforces' AND (external_id = ? OR (contest_id = ? AND problem_index = ?))",
+            (external_id, contest_id, normalized_index),
         ).fetchone()
 
         if existing_problem is None:
             cursor = conn.execute(
                 """
-                INSERT INTO problems (contest_id, problem_index, name, rating, url)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO problems (platform, external_id, contest_id, problem_index, name, rating, url)
+                VALUES ('codeforces', ?, ?, ?, ?, ?, ?)
                 """,
-                (contest_id, normalized_index, problem_name, problem_rating, canonical_url),
+                (external_id, contest_id, normalized_index, problem_name, problem_rating, canonical_url),
             )
             problem_id = int(cursor.lastrowid)
         else:

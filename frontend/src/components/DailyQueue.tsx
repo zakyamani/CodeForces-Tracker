@@ -1,7 +1,19 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { ApiError, updateDailyReviewCap, updateItemStatus } from "../api";
-import type { DailyQueue as DailyQueueData, ProblemHint, ReviewResult } from "../types";
-import { ReviewCard } from "./ReviewCard";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  ApiError,
+  undoReviewLog,
+  updateDailyReviewCap,
+  updateItemStatus,
+} from "../api";
+import { useReviewHotkeys } from "../hooks/useReviewHotkeys";
+import type {
+  DailyQueue as DailyQueueData,
+  ProblemHint,
+  ReviewCardPhase,
+  ReviewResult,
+} from "../types";
+import { ReviewCard, type ReviewCardHandle } from "./ReviewCard";
+import { ShortcutModal } from "./ShortcutModal";
 
 interface DailyQueueProps {
   queue: DailyQueueData | null;
@@ -10,11 +22,14 @@ interface DailyQueueProps {
   lastReview: ReviewResult | null;
   onRetry: () => void;
   onReviewed: (result: ReviewResult) => Promise<void>;
+  onUndone: () => Promise<void>;
   onHintsUpdated: (itemId: number, hints: ProblemHint[]) => void;
   onSwitchToItems: () => void;
   onPromotedMastered: () => Promise<void>;
   onCapUpdated: () => Promise<void>;
 }
+
+const UNDO_WINDOW_SECONDS = 8;
 
 function formatDueDate(isoTimestamp: string): string {
   const date = new Date(isoTimestamp);
@@ -35,6 +50,7 @@ export function DailyQueue({
   lastReview,
   onRetry,
   onReviewed,
+  onUndone,
   onHintsUpdated,
   onSwitchToItems,
   onPromotedMastered,
@@ -49,11 +65,146 @@ export function DailyQueue({
   const [capError, setCapError] = useState<string | null>(null);
   const [capSavedMsg, setCapSavedMsg] = useState<string | null>(null);
 
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [cardPhase, setCardPhase] = useState<ReviewCardPhase>("thinking");
+  const [showShortcuts, setShowShortcuts] = useState(false);
+
+  const [undoLogId, setUndoLogId] = useState<number | null>(null);
+  const [undoCode, setUndoCode] = useState<string | null>(null);
+  const [undoSecondsLeft, setUndoSecondsLeft] = useState(0);
+  const [undoing, setUndoing] = useState(false);
+  const [undoMessage, setUndoMessage] = useState<string | null>(null);
+  const [undoError, setUndoError] = useState<string | null>(null);
+
+  const cardHandlesRef = useRef<Record<number, ReviewCardHandle | null>>({});
+
+  const queueItems = queue?.items ?? [];
+
+  useEffect(() => {
+    if (queueItems.length === 0) {
+      setActiveIndex(0);
+      setCardPhase("thinking");
+    } else if (activeIndex >= queueItems.length) {
+      setActiveIndex(queueItems.length - 1);
+      setCardPhase("thinking");
+    }
+  }, [queueItems.length, activeIndex]);
+
   useEffect(() => {
     if (queue?.daily_review_cap !== undefined) {
       setCapInput(String(queue.daily_review_cap));
     }
   }, [queue?.daily_review_cap]);
+
+  // Countdown timer for the 8-second undo toast window
+  useEffect(() => {
+    if (undoLogId === null || undoSecondsLeft <= 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setUndoSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setUndoLogId(null);
+          setUndoCode(null);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [undoLogId, undoSecondsLeft]);
+
+  const handleReviewSuccess = useCallback(
+    async (result: ReviewResult) => {
+      setUndoError(null);
+      setUndoMessage(null);
+      setUndoLogId(result.review_log_id);
+      setUndoCode(result.item.code);
+      setUndoSecondsLeft(UNDO_WINDOW_SECONDS);
+      setCardPhase("thinking");
+      await onReviewed(result);
+    },
+    [onReviewed]
+  );
+
+  const handleUndo = useCallback(async () => {
+    if (undoLogId === null || undoing) {
+      return;
+    }
+    setUndoing(true);
+    setUndoError(null);
+    try {
+      const targetCode = undoCode;
+      await undoReviewLog(undoLogId);
+      setUndoLogId(null);
+      setUndoCode(null);
+      setUndoSecondsLeft(0);
+      setUndoMessage(`Undid review for ${targetCode ?? "problem"}. State restored.`);
+      setCardPhase("thinking");
+      await onUndone();
+    } catch (err) {
+      setUndoError(err instanceof ApiError ? err.message : "Failed to undo review.");
+    } finally {
+      setUndoing(false);
+    }
+  }, [undoLogId, undoCode, undoing, onUndone]);
+
+  const activeItem = queueItems[activeIndex] ?? null;
+  const activeItemIdRef = useRef<number | null>(activeItem?.id ?? null);
+  activeItemIdRef.current = activeItem?.id ?? null;
+
+  const getActiveHandle = useCallback((): ReviewCardHandle | null => {
+    const id = activeItemIdRef.current;
+    return id !== null ? cardHandlesRef.current[id] ?? null : null;
+  }, []);
+
+  useReviewHotkeys({
+    enabled: !loading,
+    onNextCard: () => {
+      if (queueItems.length === 0) return;
+      setActiveIndex((prev) => Math.min(queueItems.length - 1, prev + 1));
+      setCardPhase("thinking");
+    },
+    onPrevCard: () => {
+      if (queueItems.length === 0) return;
+      setActiveIndex((prev) => Math.max(0, prev - 1));
+      setCardPhase("thinking");
+    },
+    onRevealNextHint: () => {
+      getActiveHandle()?.revealNextHint();
+    },
+    onRevealSolutionOutline: () => {
+      getActiveHandle()?.requestSolutionOutline();
+    },
+    onToggleMode: () => {
+      getActiveHandle()?.toggleMode();
+    },
+    onEnterGrading: () => {
+      getActiveHandle()?.enterGrading();
+    },
+    onGrade: (score: number) => {
+      getActiveHandle()?.submitGrade(score);
+    },
+    onFocusEditor: () => {
+      getActiveHandle()?.focusNotes();
+    },
+    onOpenProblem: () => {
+      getActiveHandle()?.openProblem();
+    },
+    onUndo: () => {
+      void handleUndo();
+    },
+    onToggleHelp: () => {
+      setShowShortcuts((prev) => !prev);
+    },
+    onEscape: () => {
+      if (showShortcuts) {
+        setShowShortcuts(false);
+        return;
+      }
+      getActiveHandle()?.cancelTransient();
+    },
+  });
 
   async function handleSaveCap(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -95,12 +246,21 @@ export function DailyQueue({
       <div className="rounded-lg border border-border-subtle bg-surface p-4 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h2
-              id="daily-queue-heading"
-              className="text-base font-semibold tracking-tight text-ink-primary"
-            >
-              Daily Review Queue
-            </h2>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2
+                id="daily-queue-heading"
+                className="text-base font-semibold tracking-tight text-ink-primary"
+              >
+                Daily Review Queue
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowShortcuts(true)}
+                className="min-h-8 rounded-md border border-border-strong bg-surface-elevated px-2.5 py-1 font-mono text-xs text-ink-secondary transition-colors hover:border-accent hover:text-ink-primary"
+              >
+                Shortcuts (?)
+              </button>
+            </div>
             <p className="mt-0.5 text-sm text-ink-secondary">
               Due problems ordered by overdue days, lapses, and rating fit.
             </p>
@@ -166,7 +326,46 @@ export function DailyQueue({
         )}
       </div>
 
-      {lastReview && (
+      {/* Undo Window Toast Banner */}
+      {undoLogId !== null && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/50 bg-amber-950/40 px-4 py-3 text-sm text-amber-100"
+        >
+          <span>
+            Review saved for <strong className="font-mono">{undoCode}</strong>. Undo available
+            for <strong className="font-mono tabular-nums">{undoSecondsLeft}s</strong>.
+          </span>
+          <button
+            type="button"
+            disabled={undoing}
+            onClick={() => void handleUndo()}
+            className="min-h-11 rounded-md border border-amber-400/60 bg-amber-500/20 px-3.5 py-1.5 font-mono text-xs font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-60 sm:min-h-9"
+          >
+            {undoing ? "Undoing..." : "Undo (Z)"}
+          </button>
+        </div>
+      )}
+
+      {undoMessage && (
+        <div
+          role="status"
+          className="rounded-lg border border-border-strong bg-surface-elevated px-4 py-3 text-sm text-ink-primary"
+        >
+          {undoMessage}
+        </div>
+      )}
+
+      {undoError && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-500/40 bg-red-950/50 px-4 py-3 text-sm text-red-200"
+        >
+          {undoError}
+        </div>
+      )}
+
+      {lastReview && undoLogId === null && !undoMessage && (
         <div
           role="status"
           className="rounded-lg border border-accent/40 bg-accent-soft p-4 text-sm text-green-200"
@@ -277,16 +476,28 @@ export function DailyQueue({
 
       {!loading && !error && queue && queue.items.length > 0 && (
         <div className="space-y-4">
-          {queue.items.map((item) => (
+          {queue.items.map((item, idx) => (
             <ReviewCard
               key={item.id}
+              ref={(handle) => {
+                cardHandlesRef.current[item.id] = handle;
+              }}
               item={item}
-              onReviewed={onReviewed}
+              isActive={idx === activeIndex}
+              phase={idx === activeIndex ? cardPhase : "thinking"}
+              onActivate={() => {
+                setActiveIndex(idx);
+                setCardPhase("thinking");
+              }}
+              onPhaseChange={setCardPhase}
+              onReviewed={handleReviewSuccess}
               onHintsUpdated={onHintsUpdated}
             />
           ))}
         </div>
       )}
+
+      <ShortcutModal open={showShortcuts} onClose={() => setShowShortcuts(false)} />
     </section>
   );
 }

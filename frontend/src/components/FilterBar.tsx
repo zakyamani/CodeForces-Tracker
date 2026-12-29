@@ -17,7 +17,7 @@ interface FilterBarProps {
 }
 
 const STATUS_OPTIONS: ItemStatus[] = ["to_upsolve", "reviewing", "mastered", "archived"];
-const SOURCE_OPTIONS: ItemSource[] = ["auto_contest", "auto_practice", "manual"];
+const SOURCE_OPTIONS: ItemSource[] = ["auto_contest", "auto_practice", "manual", "companion"];
 
 export function FilterBar({
   filters,

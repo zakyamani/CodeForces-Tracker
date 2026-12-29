@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { ApiError, submitReview, updateItem } from "../api";
 import {
+  PLATFORM_LABELS,
   QUALITY_OPTIONS,
   ROOT_CAUSE_LABELS,
   ROOT_CAUSE_OPTIONS,
@@ -298,9 +299,27 @@ export function ProblemList({
                           {SOURCE_LABELS[item.source]}
                         </span>
 
+                        {item.platform !== "codeforces" && (
+                          <span className="rounded-md border border-border-strong bg-canvas px-2 py-0.5 font-mono text-ink-primary">
+                            {PLATFORM_LABELS[item.platform]}
+                          </span>
+                        )}
+
                         <span className="rounded-md border border-border-subtle bg-surface-elevated px-2 py-0.5 font-mono tabular-nums text-ink-secondary">
                           {item.rating !== null ? `Rating ${item.rating}` : "Unrated"}
                         </span>
+
+                        {(item.time_limit_ms !== null || item.memory_limit_mb !== null) && (
+                          <span className="rounded-md border border-border-subtle bg-canvas px-2 py-0.5 font-mono tabular-nums text-ink-muted">
+                            {item.time_limit_ms !== null
+                              ? `${(item.time_limit_ms / 1000).toFixed(1).replace(/\.0$/, "")}s`
+                              : ""}
+                            {item.time_limit_ms !== null && item.memory_limit_mb !== null
+                              ? " / "
+                              : ""}
+                            {item.memory_limit_mb !== null ? `${item.memory_limit_mb}MB` : ""}
+                          </span>
+                        )}
 
                         {item.root_cause && (
                           <span className="rounded-md border border-border-subtle bg-surface-elevated px-2 py-0.5 text-ink-secondary">

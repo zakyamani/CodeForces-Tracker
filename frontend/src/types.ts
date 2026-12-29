@@ -6,19 +6,31 @@ export type RootCause =
   | "math_proof"
   | "time_management";
 
-export type ItemSource = "auto_contest" | "auto_practice" | "manual";
+export type ItemSource = "auto_contest" | "auto_practice" | "manual" | "companion";
 export type ItemStatus = "to_upsolve" | "reviewing" | "mastered" | "archived";
+export type ProblemPlatform =
+  | "codeforces"
+  | "codeforces_gym"
+  | "atcoder"
+  | "cses"
+  | "tlx"
+  | "other";
 export type HintType = "observation" | "key_idea" | "complexity" | "solution_outline";
 export type ReviewMode = "mental" | "full_code";
 
 export interface UpsolveItem {
   id: number;
   problem_id: number;
-  contest_id: number;
-  problem_index: string;
+  platform: ProblemPlatform;
+  external_id: string | null;
+  contest_id: number | null;
+  problem_index: string | null;
   code: string;
   name: string;
   rating: number | null;
+  group_name: string | null;
+  time_limit_ms: number | null;
+  memory_limit_mb: number | null;
   url: string;
   source: ItemSource;
   status: ItemStatus;
@@ -80,6 +92,31 @@ export interface ReviewResult {
   next_due_at: string;
   suggest_mastered: boolean;
 }
+
+export interface IntervalPreviewEntry {
+  quality_raw: number;
+  quality_eff: number;
+  interval_days: number;
+  ease_factor: number;
+  is_lapse: boolean;
+  suggest_mastered: boolean;
+}
+
+export interface IntervalPreviewResponse {
+  item_id: number;
+  review_mode: ReviewMode;
+  hints_used: number;
+  used_solution_outline: boolean;
+  previews: IntervalPreviewEntry[];
+}
+
+export interface UndoReviewResponse {
+  reverted_log_id: number;
+  reverted_at: string;
+  item: UpsolveItem;
+}
+
+export type ReviewCardPhase = "thinking" | "grading" | "submitting";
 
 export interface CreateItemPayload {
   url: string;
@@ -159,11 +196,104 @@ export interface AnalyticsSummary {
   available_tags: string[];
 }
 
+export type RatingBand =
+  | "lt_1400"
+  | "1400_1599"
+  | "1600_1799"
+  | "1800_1999"
+  | "gte_2000"
+  | "unrated";
+
+export type ConfidenceLevel = "none" | "low" | "medium" | "high";
+
+export interface HeatmapCell {
+  tag: string;
+  rating_band: RatingBand;
+  total_items: number;
+  to_upsolve_count: number;
+  review_count: number;
+  lapse_count: number;
+  smoothed_lapse_rate: number;
+  smoothed_quality_deficit: number;
+  backlog_pressure: number;
+  weakness_score: number;
+  confidence: ConfidenceLevel;
+}
+
+export interface WeaknessHeatmapResponse {
+  window_days: number | null;
+  alpha: number;
+  prior_lapse_rate: number;
+  prior_quality_deficit: number;
+  rating_bands: RatingBand[];
+  tags: string[];
+  cells: HeatmapCell[];
+}
+
+export interface HeatmapCellDetailResponse {
+  tag: string;
+  rating_band: RatingBand;
+  window_days: number | null;
+  root_cause_counts: RootCauseStat[];
+  items: UpsolveItem[];
+}
+
+export const RATING_BAND_LABELS: Record<RatingBand, string> = {
+  lt_1400: "<1400",
+  "1400_1599": "1400–1599",
+  "1600_1799": "1600–1799",
+  "1800_1999": "1800–1999",
+  gte_2000: "2000+",
+  unrated: "Unrated",
+};
+
+export const RATING_BAND_RANGES: Record<RatingBand, { min: string; max: string }> = {
+  lt_1400: { min: "", max: "1399" },
+  "1400_1599": { min: "1400", max: "1599" },
+  "1600_1799": { min: "1600", max: "1799" },
+  "1800_1999": { min: "1800", max: "1999" },
+  gte_2000: { min: "2000", max: "" },
+  unrated: { min: "", max: "" },
+};
+
 export const SOURCE_LABELS: Record<ItemSource, string> = {
   auto_contest: "Auto Contest",
   auto_practice: "Auto Practice",
   manual: "Manual",
+  companion: "Companion",
 };
+
+export const PLATFORM_LABELS: Record<ProblemPlatform, string> = {
+  codeforces: "Codeforces",
+  codeforces_gym: "CF Gym",
+  atcoder: "AtCoder",
+  cses: "CSES",
+  tlx: "TLX",
+  other: "Other",
+};
+
+export interface CompanionStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  last_captured_at: string | null;
+  total_captured: number;
+  last_error: string | null;
+}
+
+export interface CompanionProblemEvent {
+  item_id: number;
+  problem_id: number;
+  platform: ProblemPlatform;
+  external_id: string;
+  name: string;
+  group_name: string | null;
+  url: string;
+  batch_id: string;
+  batch_size: number;
+  created: boolean;
+  captured_at: string;
+}
 
 export const ROOT_CAUSE_OPTIONS: { value: RootCause; label: string }[] = [
   { value: "observation", label: "Observation" },

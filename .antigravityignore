@@ -1,0 +1,58 @@
+# Arsip spesifikasi lama (mencegah konflik dengan cp_superapp_v3_spec.md)
+docs/archive/
+
+# Python / Backend
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+.vite/
+coverage/
+frontend/package-lock.json
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+
+# Database SQLite, WAL files, cache lokal & backup
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.bak
+backend/data/*.db*
+backend/data/*.sqlite*
+backend/data/*.json
+backend/data/backups/
+backups/
+
+# Environment & log
+.env
+.env.*
+!.env.example
+*.log
+logs/
+
+# Temporary, VCS, IDE & artifact Windows/WSL
+tmp/
+temp/
+.cache/
+.git/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*:Zone.Identifier

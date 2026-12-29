@@ -13,8 +13,9 @@ RootCause = Literal[
     "time_management",
 ]
 
-ItemSource = Literal["auto_contest", "auto_practice", "manual"]
+ItemSource = Literal["auto_contest", "auto_practice", "manual", "companion"]
 ItemStatus = Literal["to_upsolve", "reviewing", "mastered", "archived"]
+ProblemPlatform = Literal["codeforces", "codeforces_gym", "atcoder", "cses", "tlx", "other"]
 HintType = Literal["observation", "key_idea", "complexity", "solution_outline"]
 ReviewMode = Literal["mental", "full_code"]
 
@@ -54,11 +55,16 @@ class CreateItemRequest(BaseModel):
 class UpsolveItemResponse(BaseModel):
     id: int
     problem_id: int
-    contest_id: int
-    problem_index: str
+    platform: ProblemPlatform = "codeforces"
+    external_id: str | None = None
+    contest_id: int | None = None
+    problem_index: str | None = None
     code: str
     name: str
     rating: int | None
+    group_name: str | None = None
+    time_limit_ms: int | None = None
+    memory_limit_mb: int | None = None
     url: str
     source: ItemSource
     status: ItemStatus
@@ -155,6 +161,29 @@ class ReviewResponse(BaseModel):
     suggest_mastered: bool
 
 
+class IntervalPreviewEntry(BaseModel):
+    quality_raw: int
+    quality_eff: int
+    interval_days: float
+    ease_factor: float
+    is_lapse: bool
+    suggest_mastered: bool
+
+
+class IntervalPreviewResponse(BaseModel):
+    item_id: int
+    review_mode: ReviewMode
+    hints_used: int
+    used_solution_outline: bool
+    previews: list[IntervalPreviewEntry]
+
+
+class UndoReviewResponse(BaseModel):
+    reverted_log_id: int
+    reverted_at: str
+    item: UpsolveItemResponse
+
+
 class UpdateStatusRequest(BaseModel):
     status: ItemStatus
 
@@ -211,6 +240,58 @@ class AnalyticsSummaryResponse(BaseModel):
     root_cause_counts: list[RootCauseStat]
     top_weak_tags: list[WeakTagStat]
     available_tags: list[str]
+
+
+RatingBand = Literal[
+    "lt_1400",
+    "1400_1599",
+    "1600_1799",
+    "1800_1999",
+    "gte_2000",
+    "unrated",
+]
+ConfidenceLevel = Literal["none", "low", "medium", "high"]
+
+
+class HeatmapCell(BaseModel):
+    tag: str
+    rating_band: RatingBand
+    total_items: int
+    to_upsolve_count: int
+    review_count: int
+    lapse_count: int
+    smoothed_lapse_rate: float
+    smoothed_quality_deficit: float
+    backlog_pressure: float
+    weakness_score: float
+    confidence: ConfidenceLevel
+
+
+class WeaknessHeatmapResponse(BaseModel):
+    window_days: int | None
+    alpha: float
+    prior_lapse_rate: float
+    prior_quality_deficit: float
+    rating_bands: list[RatingBand]
+    tags: list[str]
+    cells: list[HeatmapCell]
+
+
+class HeatmapCellDetailResponse(BaseModel):
+    tag: str
+    rating_band: RatingBand
+    window_days: int | None
+    root_cause_counts: list[RootCauseStat]
+    items: list[UpsolveItemResponse]
+
+
+class CompanionStatusResponse(BaseModel):
+    enabled: bool
+    running: bool
+    port: int
+    last_captured_at: str | None
+    total_captured: int
+    last_error: str | None
 
 
 class SyncRequest(BaseModel):

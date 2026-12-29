@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent / "cf_tracker.db"
@@ -19,12 +21,18 @@ CREATE TABLE IF NOT EXISTS sync_state (
 
 CREATE TABLE IF NOT EXISTS problems (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    contest_id      INTEGER NOT NULL,
-    problem_index   TEXT NOT NULL,
+    platform        TEXT NOT NULL DEFAULT 'codeforces'
+                    CHECK (platform IN ('codeforces', 'codeforces_gym', 'atcoder', 'cses', 'tlx', 'other')),
+    external_id     TEXT,
+    contest_id      INTEGER,
+    problem_index   TEXT,
     name            TEXT NOT NULL,
     rating          INTEGER,
+    group_name      TEXT,
+    time_limit_ms   INTEGER,
+    memory_limit_mb INTEGER,
     url             TEXT NOT NULL,
-    UNIQUE (contest_id, problem_index)
+    UNIQUE (platform, external_id)
 );
 
 CREATE TABLE IF NOT EXISTS problem_tags (
@@ -50,7 +58,7 @@ CREATE TABLE IF NOT EXISTS cf_submissions (
 CREATE TABLE IF NOT EXISTS upsolve_items (
     id                    INTEGER PRIMARY KEY AUTOINCREMENT,
     problem_id            INTEGER NOT NULL UNIQUE,
-    source                TEXT NOT NULL CHECK (source IN ('auto_contest', 'auto_practice', 'manual')),
+    source                TEXT NOT NULL CHECK (source IN ('auto_contest', 'auto_practice', 'manual', 'companion')),
     status                TEXT NOT NULL DEFAULT 'to_upsolve'
                           CHECK (status IN ('to_upsolve', 'reviewing', 'mastered', 'archived')),
     root_cause            TEXT CHECK (
@@ -100,6 +108,11 @@ CREATE TABLE IF NOT EXISTS review_logs (
     new_interval_days      REAL NOT NULL,
     prev_ease_factor       REAL NOT NULL,
     new_ease_factor        REAL NOT NULL,
+    prev_repetitions       INTEGER,
+    prev_lapses            INTEGER,
+    prev_next_due_at       TEXT,
+    prev_status            TEXT,
+    reverted_at            TEXT,
     notes                  TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (upsolve_item_id) REFERENCES upsolve_items(id) ON DELETE CASCADE
 );
@@ -108,7 +121,190 @@ CREATE INDEX IF NOT EXISTS idx_upsolve_due ON upsolve_items(status, next_due_at)
 CREATE INDEX IF NOT EXISTS idx_problem_tags_tag ON problem_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_subs_problem_verdict ON cf_submissions(problem_id, verdict, submitted_at DESC);
 CREATE INDEX IF NOT EXISTS idx_review_logs_item_time ON review_logs(upsolve_item_id, reviewed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_problems_contest_index ON problems(contest_id, problem_index);
 """
+
+REVIEW_LOGS_V2_1_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("prev_repetitions", "INTEGER"),
+    ("prev_lapses", "INTEGER"),
+    ("prev_next_due_at", "TEXT"),
+    ("prev_status", "TEXT"),
+    ("reverted_at", "TEXT"),
+)
+
+
+def _ensure_review_logs_columns(conn: sqlite3.Connection) -> None:
+    existing = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(review_logs)").fetchall()
+    }
+    for col_name, col_type in REVIEW_LOGS_V2_1_COLUMNS:
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE review_logs ADD COLUMN {col_name} {col_type}")
+
+
+def _backup_db_file(db_path: Path) -> Path | None:
+    if not db_path.exists() or db_path.stat().st_size == 0:
+        return None
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup_path = db_path.with_name(f"{db_path.stem}.backup.{timestamp}.db")
+    shutil.copy2(db_path, backup_path)
+    return backup_path
+
+
+def _needs_multi_platform_migration(conn: sqlite3.Connection) -> bool:
+    problem_cols = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(problems)").fetchall()
+    }
+    if problem_cols and "platform" not in problem_cols:
+        return True
+
+    upsolve_sql_row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'upsolve_items'"
+    ).fetchone()
+    if upsolve_sql_row and upsolve_sql_row["sql"] and "'companion'" not in str(upsolve_sql_row["sql"]):
+        return True
+
+    return False
+
+
+def _migrate_multi_platform(conn: sqlite3.Connection, db_path: Path) -> None:
+    if not _needs_multi_platform_migration(conn):
+        # Backfill external_id for any legacy row that happens to be missing it.
+        conn.execute(
+            """
+            UPDATE problems
+            SET external_id = 'cf:' || contest_id || ':' || UPPER(problem_index)
+            WHERE external_id IS NULL
+              AND contest_id IS NOT NULL
+              AND problem_index IS NOT NULL
+            """
+        )
+        return
+
+    _backup_db_file(db_path)
+
+    conn.execute("PRAGMA foreign_keys = OFF;")
+    try:
+        conn.execute("BEGIN TRANSACTION;")
+
+        problem_cols = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(problems)").fetchall()
+        }
+        if problem_cols and "platform" not in problem_cols:
+            conn.execute(
+                """
+                CREATE TABLE problems_new (
+                    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                    platform        TEXT NOT NULL DEFAULT 'codeforces'
+                                    CHECK (platform IN ('codeforces', 'codeforces_gym', 'atcoder', 'cses', 'tlx', 'other')),
+                    external_id     TEXT,
+                    contest_id      INTEGER,
+                    problem_index   TEXT,
+                    name            TEXT NOT NULL,
+                    rating          INTEGER,
+                    group_name      TEXT,
+                    time_limit_ms   INTEGER,
+                    memory_limit_mb INTEGER,
+                    url             TEXT NOT NULL,
+                    UNIQUE (platform, external_id)
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO problems_new (
+                    id, platform, external_id, contest_id, problem_index,
+                    name, rating, group_name, time_limit_ms, memory_limit_mb, url
+                )
+                SELECT
+                    id,
+                    'codeforces',
+                    'cf:' || contest_id || ':' || UPPER(problem_index),
+                    contest_id,
+                    problem_index,
+                    name,
+                    rating,
+                    NULL,
+                    NULL,
+                    NULL,
+                    url
+                FROM problems
+                """
+            )
+            conn.execute("DROP TABLE problems;")
+            conn.execute("ALTER TABLE problems_new RENAME TO problems;")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_problems_contest_index ON problems(contest_id, problem_index);"
+            )
+
+        upsolve_sql_row = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'upsolve_items'"
+        ).fetchone()
+        if upsolve_sql_row and upsolve_sql_row["sql"] and "'companion'" not in str(upsolve_sql_row["sql"]):
+            conn.execute(
+                """
+                CREATE TABLE upsolve_items_new (
+                    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+                    problem_id            INTEGER NOT NULL UNIQUE,
+                    source                TEXT NOT NULL CHECK (source IN ('auto_contest', 'auto_practice', 'manual', 'companion')),
+                    status                TEXT NOT NULL DEFAULT 'to_upsolve'
+                                          CHECK (status IN ('to_upsolve', 'reviewing', 'mastered', 'archived')),
+                    root_cause            TEXT CHECK (
+                                          root_cause IS NULL OR root_cause IN (
+                                              'observation', 'edge_case', 'implementation',
+                                              'algorithm_gap', 'math_proof', 'time_management'
+                                          )),
+                    pitfall_note          TEXT NOT NULL DEFAULT '',
+                    contest_attempted_at  TEXT,
+                    first_ac_at           TEXT,
+                    sr_repetitions        INTEGER NOT NULL DEFAULT 0 CHECK (sr_repetitions >= 0),
+                    sr_interval_days      REAL NOT NULL DEFAULT 0 CHECK (sr_interval_days >= 0),
+                    sr_ease_factor        REAL NOT NULL DEFAULT 2.5 CHECK (sr_ease_factor >= 1.3),
+                    sr_lapses             INTEGER NOT NULL DEFAULT 0 CHECK (sr_lapses >= 0),
+                    last_reviewed_at      TEXT,
+                    next_due_at           TEXT,
+                    priority_boost        INTEGER NOT NULL DEFAULT 0,
+                    created_at            TEXT NOT NULL,
+                    updated_at            TEXT NOT NULL,
+                    FOREIGN KEY (problem_id) REFERENCES problems(id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO upsolve_items_new (
+                    id, problem_id, source, status, root_cause, pitfall_note,
+                    contest_attempted_at, first_ac_at,
+                    sr_repetitions, sr_interval_days, sr_ease_factor, sr_lapses,
+                    last_reviewed_at, next_due_at, priority_boost, created_at, updated_at
+                )
+                SELECT
+                    id, problem_id, source, status, root_cause, pitfall_note,
+                    contest_attempted_at, first_ac_at,
+                    sr_repetitions, sr_interval_days, sr_ease_factor, sr_lapses,
+                    last_reviewed_at, next_due_at, priority_boost, created_at, updated_at
+                FROM upsolve_items
+                """
+            )
+            conn.execute("DROP TABLE upsolve_items;")
+            conn.execute("ALTER TABLE upsolve_items_new RENAME TO upsolve_items;")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_upsolve_due ON upsolve_items(status, next_due_at);"
+            )
+
+        fk_errors = conn.execute("PRAGMA foreign_key_check;").fetchall()
+        if fk_errors:
+            raise sqlite3.IntegrityError(f"Foreign key check failed after migration: {fk_errors}")
+
+        conn.execute("COMMIT;")
+    except Exception:
+        conn.execute("ROLLBACK;")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON;")
 
 
 def get_db_path() -> Path:
@@ -123,14 +319,19 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     target.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(target), check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA busy_timeout = 5000;")
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
 def init_db(db_path: Path | None = None) -> None:
-    conn = get_connection(db_path)
+    target = db_path or get_db_path()
+    conn = get_connection(target)
     try:
         conn.executescript(SCHEMA_SQL)
+        _ensure_review_logs_columns(conn)
+        _migrate_multi_platform(conn, target)
         conn.commit()
     finally:
         conn.close()
