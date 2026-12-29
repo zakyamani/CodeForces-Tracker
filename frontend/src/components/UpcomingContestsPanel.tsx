@@ -85,21 +85,16 @@ export function UpcomingContestsPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle pb-3.5">
-        <div>
-          <h3 className="text-base font-semibold tracking-tight text-ink-primary">
-            Upcoming Contests
-          </h3>
-          <p className="mt-0.5 text-xs text-ink-secondary">
-            Scheduled Codeforces rounds in your local time with one-click Google Calendar reminders.
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold tracking-tight text-ink-primary">
+          Upcoming Contests
+        </h3>
 
         <button
           type="button"
           disabled={loading || refreshing}
           onClick={() => void loadContests(true)}
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-strong bg-surface-elevated px-3.5 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-accent hover:text-ink-primary disabled:opacity-60 sm:min-h-9"
+          className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-border-subtle px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:border-border-strong hover:text-ink-primary disabled:opacity-60 sm:min-h-8"
         >
           {refreshing && (
             <span
@@ -115,30 +110,30 @@ export function UpcomingContestsPanel() {
         <div
           role="status"
           aria-live="polite"
-          className="rounded-xl border border-border-subtle bg-surface p-6 text-center text-xs text-ink-secondary"
+          className="rounded-lg border border-border-subtle bg-surface p-6 text-center text-xs text-ink-muted"
         >
-          Loading upcoming Codeforces contests...
+          Loading upcoming contests...
         </div>
       ) : error && contests.length === 0 ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-950/30 p-4 text-xs text-red-200"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-500/40 bg-red-950/30 p-4 text-xs text-red-200"
         >
           <span>{error}</span>
           <button
             type="button"
             onClick={() => void loadContests(true)}
-            className="min-h-11 rounded-md border border-red-400/50 bg-red-950/70 px-3 py-1.5 font-semibold text-red-100 hover:bg-red-900/70 sm:min-h-8"
+            className="min-h-11 rounded-md border border-red-400/50 px-3 py-1.5 font-medium text-red-100 hover:bg-red-900/50 sm:min-h-8"
           >
             Try Again
           </button>
         </div>
       ) : contests.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border-strong bg-surface p-6 text-center text-xs text-ink-muted">
+        <div className="rounded-lg border border-dashed border-border-subtle p-6 text-center text-xs text-ink-muted">
           No upcoming Codeforces contests scheduled right now.
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-border-subtle bg-surface">
+        <div className="overflow-hidden rounded-lg border border-border-subtle bg-surface">
           {error && (
             <p
               role="alert"
@@ -156,55 +151,37 @@ export function UpcomingContestsPanel() {
               return (
                 <li
                   key={contest.id}
-                  className="flex flex-col gap-3 p-4 transition-colors hover:bg-surface-elevated/40 sm:flex-row sm:items-center sm:justify-between sm:px-5"
+                  className="flex flex-col gap-2.5 px-4 py-3.5 transition-colors hover:bg-surface-elevated/40 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums ${
-                          isLive
-                            ? "border-accent/60 bg-accent-soft text-accent-hover"
-                            : "border-border-strong bg-canvas text-ink-secondary"
-                        }`}
-                      >
-                        {isLive && (
-                          <span
-                            aria-hidden="true"
-                            className="h-1.5 w-1.5 rounded-full bg-accent"
-                          />
-                        )}
-                        <span>{countdown}</span>
-                      </span>
-
-                      <span className="rounded border border-border-subtle bg-canvas px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
-                        {contest.contest_type}
-                      </span>
-
-                      <span className="font-mono text-xs tabular-nums text-ink-muted">
-                        {formatLocalStartTime(contest.start_time_iso)} ·{" "}
-                        {formatDuration(contest.duration_seconds)}
-                      </span>
-                    </div>
-
                     <a
                       href={contest.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-1.5 block truncate text-sm font-semibold text-ink-primary transition-colors hover:text-accent-hover hover:underline"
+                      className="block truncate text-sm font-medium text-ink-primary transition-colors hover:text-accent-hover hover:underline"
                     >
                       {contest.name}
                     </a>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-xs tabular-nums text-ink-muted">
+                      <span className={isLive ? "font-semibold text-accent-hover" : "text-ink-secondary"}>
+                        {countdown}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatLocalStartTime(contest.start_time_iso)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{formatDuration(contest.duration_seconds)}</span>
+                    </div>
                   </div>
 
                   <a
                     href={contest.google_calendar_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-md border border-border-strong bg-surface-elevated px-3.5 py-2 text-xs font-semibold text-ink-primary transition-colors hover:border-accent hover:text-accent-hover sm:min-h-9"
+                    className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-md border border-border-subtle px-3 py-1.5 text-xs font-medium text-ink-secondary transition-colors hover:border-border-strong hover:text-ink-primary sm:min-h-8"
                   >
                     <svg
-                      width="14"
-                      height="14"
+                      width="13"
+                      height="13"
                       viewBox="0 0 16 16"
                       fill="none"
                       aria-hidden="true"
@@ -226,7 +203,7 @@ export function UpcomingContestsPanel() {
                         strokeLinecap="round"
                       />
                     </svg>
-                    <span>Add to Google Calendar</span>
+                    <span>Add to Calendar</span>
                   </a>
                 </li>
               );
@@ -234,13 +211,13 @@ export function UpcomingContestsPanel() {
           </ul>
 
           {contests.length > 4 && (
-            <div className="border-t border-border-subtle bg-canvas/40 px-4 py-2.5 text-center">
+            <div className="border-t border-border-subtle px-4 py-2 text-center">
               <button
                 type="button"
                 onClick={() => setShowAll((prev) => !prev)}
-                className="min-h-11 px-3 text-xs font-medium text-ink-secondary hover:text-accent-hover sm:min-h-8"
+                className="min-h-11 px-3 text-xs text-ink-muted hover:text-ink-primary sm:min-h-8"
               >
-                {showAll ? "Show fewer contests" : `Show all ${contests.length} upcoming contests`}
+                {showAll ? "Show fewer" : `Show all ${contests.length}`}
               </button>
             </div>
           )}

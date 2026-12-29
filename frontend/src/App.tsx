@@ -279,78 +279,72 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-canvas text-ink-primary">
-      <header className="sticky top-0 z-30 border-b border-border-subtle bg-surface/95 backdrop-blur-sm">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          {/* Top utility row */}
-          <div className="flex flex-col gap-3 py-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
+      <header className="sticky top-0 z-30 border-b border-border-subtle bg-canvas/95 backdrop-blur-sm">
+        <div className="mx-auto max-w-5xl px-4 sm:px-6">
+          {/* Minimal single-row utility bar */}
+          <div className="flex flex-col gap-2.5 py-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex items-center gap-3">
+              <h1 className="text-sm font-semibold tracking-tight text-ink-primary">
+                CF Upsolve
+              </h1>
+              <span className="text-border-strong" aria-hidden="true">
+                /
+              </span>
+              <div className="flex items-center gap-3 font-mono text-[11px] text-ink-muted">
                 <span
-                  aria-hidden="true"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-accent/40 bg-accent-soft font-mono text-xs font-bold tracking-tight text-accent-hover"
+                  aria-live="polite"
+                  title={
+                    connection === "connected"
+                      ? "SQLite database connected"
+                      : connection === "checking"
+                        ? "Checking API..."
+                        : "API offline"
+                  }
+                  className="inline-flex items-center gap-1.5"
                 >
-                  CF
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      connection === "connected"
+                        ? "bg-accent"
+                        : connection === "checking"
+                          ? "bg-amber-400"
+                          : "bg-red-400"
+                    }`}
+                  />
+                  <span>{connection === "offline" ? "Offline" : "Local"}</span>
                 </span>
-                <div>
-                  <h1 className="text-sm font-semibold tracking-tight text-ink-primary sm:text-base">
-                    CF Upsolve Tracker
-                  </h1>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] text-ink-muted">
-                    <span className="inline-flex items-center gap-1.5" aria-live="polite">
-                      <span
-                        aria-hidden="true"
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          connection === "connected"
-                            ? "bg-accent"
-                            : connection === "checking"
-                              ? "bg-amber-400"
-                              : "bg-red-400"
-                        }`}
-                      />
-                      <span>
-                        {connection === "connected"
-                          ? "SQLite connected"
-                          : connection === "checking"
-                            ? "Checking API..."
-                            : "API offline"}
-                      </span>
-                    </span>
 
-                    {companionStatus && (
-                      <span
-                        title={
-                          companionStatus.running
-                            ? `Competitive Companion listener active on 127.0.0.1:${companionStatus.port}`
-                            : companionStatus.last_error ||
-                              "Competitive Companion listener stopped"
-                        }
-                        className="inline-flex items-center gap-1.5"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            companionStatus.running ? "bg-accent" : "bg-ink-muted"
-                          }`}
-                        />
-                        <span>
-                          {companionStatus.running
-                            ? `Companion :${companionStatus.port}`
-                            : "Companion off"}
-                        </span>
-                      </span>
-                    )}
-                  </div>
-                </div>
+                {companionStatus && (
+                  <span
+                    title={
+                      companionStatus.running
+                        ? `Competitive Companion active on 127.0.0.1:${companionStatus.port}`
+                        : companionStatus.last_error || "Competitive Companion stopped"
+                    }
+                    className="inline-flex items-center gap-1.5"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        companionStatus.running ? "bg-accent" : "bg-ink-muted"
+                      }`}
+                    />
+                    <span>
+                      {companionStatus.running ? `:${companionStatus.port}` : "off"}
+                    </span>
+                  </span>
+                )}
               </div>
             </div>
 
             <SyncBar syncState={syncState} onSynced={handleSynced} />
           </div>
 
-          {/* Primary underlined tab navigation */}
+          {/* Quiet underlined tab navigation */}
           <nav
             aria-label="Primary views"
-            className="no-scrollbar -mb-px flex items-center gap-1 overflow-x-auto border-t border-border-subtle/70 pt-1"
+            className="no-scrollbar -mb-px flex items-center gap-5 overflow-x-auto"
           >
             {(
               [
@@ -386,19 +380,17 @@ export function App() {
                     setActiveTab(tab.id);
                     window.scrollTo({ top: 0, behavior: "instant" });
                   }}
-                  className={`relative inline-flex min-h-11 shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3.5 py-2 text-sm font-medium transition-colors ${
+                  className={`relative inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition-colors ${
                     isActive
-                      ? "border-accent text-ink-primary"
-                      : "border-transparent text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+                      ? "border-ink-primary text-ink-primary"
+                      : "border-transparent text-ink-muted hover:text-ink-secondary"
                   }`}
                 >
                   <span>{tab.label}</span>
                   {tab.badge !== null && (
                     <span
-                      className={`rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums ${
-                        isActive
-                          ? "bg-accent-soft text-accent-hover"
-                          : "bg-surface-elevated text-ink-muted"
+                      className={`font-mono text-[11px] tabular-nums ${
+                        isActive ? "text-ink-secondary" : "text-ink-muted"
                       }`}
                     >
                       {tab.badge}
@@ -411,7 +403,7 @@ export function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-7">
+      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         {companionToast && (
           <div
             role="status"

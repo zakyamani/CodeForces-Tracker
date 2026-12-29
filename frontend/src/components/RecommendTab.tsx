@@ -214,41 +214,39 @@ export function RecommendTab({
             return (
               <article
                 key={rec.id}
-                className="rounded-xl border border-border-subtle bg-surface p-4 transition-colors hover:border-border-strong sm:p-5"
+                className="rounded-lg border border-border-subtle bg-surface p-4 transition-colors hover:border-border-strong sm:p-5"
               >
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="flex min-w-0 items-start gap-3.5">
-                    <span className="shrink-0 rounded-md border border-border-strong bg-surface-elevated px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums text-accent-hover">
-                      {rec.code}
-                    </span>
-                    <div className="min-w-0">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-2.5">
+                      <span className="font-mono text-xs font-semibold tabular-nums text-ink-muted">
+                        {rec.code}
+                      </span>
                       <a
                         href={rec.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="break-words text-base font-semibold text-ink-primary hover:text-accent-hover hover:underline"
+                        className="break-words text-sm font-semibold text-ink-primary hover:text-accent-hover hover:underline sm:text-base"
                       >
                         {rec.name}
                       </a>
+                    </div>
 
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                        <span
-                          className={`rounded-md border px-2 py-0.5 font-mono font-medium ${modeBadgeClass(
-                            rec.mode
-                          )}`}
-                        >
-                          {RECOMMENDATION_MODE_LABELS[rec.mode]}
-                        </span>
-                        <span className="rounded-md border border-border-subtle bg-surface-elevated px-2 py-0.5 font-mono tabular-nums text-ink-secondary">
-                          Rating {rec.rating ?? "Unrated"}
-                        </span>
-                        <span className="rounded-md border border-border-subtle bg-canvas px-2 py-0.5 font-mono tabular-nums text-ink-muted">
-                          Score {rec.score.toFixed(1)}
-                        </span>
-                        <span className="rounded-md border border-border-subtle bg-canvas px-2 py-0.5 font-mono tabular-nums text-ink-muted">
-                          {rec.solved_count.toLocaleString()} solves
-                        </span>
-                      </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs tabular-nums text-ink-muted">
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${modeBadgeClass(
+                          rec.mode
+                        )}`}
+                      >
+                        {RECOMMENDATION_MODE_LABELS[rec.mode]}
+                      </span>
+                      <span className="text-ink-secondary">
+                        {rec.rating ?? "Unrated"}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>Score {rec.score.toFixed(1)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{rec.solved_count.toLocaleString()} solves</span>
                     </div>
                   </div>
 
@@ -256,7 +254,7 @@ export function RecommendTab({
                     type="button"
                     aria-expanded={tagsVisible}
                     onClick={() => toggleTags(rec.id)}
-                    className="min-h-11 shrink-0 rounded-md border border-border-strong bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink-secondary hover:border-accent hover:text-ink-primary sm:min-h-8"
+                    className="min-h-11 shrink-0 rounded-md border border-border-subtle px-2.5 py-1 text-xs text-ink-muted hover:border-border-strong hover:text-ink-primary sm:min-h-8"
                   >
                     {tagsVisible ? "Hide tags" : "Show tags"}
                   </button>

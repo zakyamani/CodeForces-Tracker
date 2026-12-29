@@ -76,37 +76,37 @@ export function TodayTab({
   const stretchRecs = recs?.items.filter((r) => r.mode === "stretch") ?? [];
 
   return (
-    <section aria-labelledby="today-heading" className="space-y-8">
-      {/* Command Header & Rating Trajectory */}
-      <div className="rounded-xl border border-border-subtle bg-surface">
-        <div className="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-end lg:justify-between">
+    <section aria-labelledby="today-heading" className="space-y-10">
+      {/* Open Typographic Command Header */}
+      <div className="space-y-6 border-b border-border-subtle pb-8">
+        <div className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0 flex-1">
             <h2
               id="today-heading"
-              className="text-xl font-semibold tracking-tight text-ink-primary"
+              className="text-xs font-medium uppercase tracking-wider text-ink-muted"
             >
               Today&apos;s Training Plan
             </h2>
             {currentRating !== null ? (
               <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-accent-hover">
+                <span className="font-mono text-3xl font-semibold tracking-tight tabular-nums text-ink-primary">
                   {currentRating}
                 </span>
                 <span className="font-mono text-sm text-ink-muted">
-                  / {targetRating} target
+                  / {targetRating}
                 </span>
                 {targetRating > currentRating && (
-                  <span className="rounded-md border border-border-subtle bg-surface-elevated px-2 py-0.5 font-mono text-xs tabular-nums text-ink-secondary">
-                    +{targetRating - currentRating} to go
+                  <span className="font-mono text-xs tabular-nums text-accent-hover">
+                    +{targetRating - currentRating} to goal
                   </span>
                 )}
               </div>
             ) : (
-              <p className="mt-1.5 text-sm text-ink-secondary">
-                Sync your Codeforces handle in the top bar to track live rating progress.
+              <p className="mt-2 text-sm text-ink-secondary">
+                Sync your Codeforces handle above to track rating progress.
               </p>
             )}
-            <div className="mt-3.5 h-2 w-full max-w-md overflow-hidden rounded-full bg-canvas">
+            <div className="mt-3 h-1 w-full max-w-sm overflow-hidden rounded-full bg-surface-elevated">
               <div
                 className="h-full rounded-full bg-accent transition-all"
                 style={{ width: `${progressPct}%` }}
@@ -116,15 +116,15 @@ export function TodayTab({
 
           <form
             onSubmit={handleSaveTarget}
-            className="flex flex-wrap items-end gap-2 lg:shrink-0"
+            className="flex flex-wrap items-end gap-2 sm:shrink-0"
             noValidate
           >
             <div>
               <label
                 htmlFor="target-rating-input"
-                className="mb-1 block text-xs font-medium text-ink-secondary"
+                className="mb-1 block text-[11px] font-medium text-ink-muted"
               >
-                Target Rating
+                Target
               </label>
               <input
                 id="target-rating-input"
@@ -136,21 +136,21 @@ export function TodayTab({
                 value={targetInput}
                 onChange={(e) => setTargetInput(e.target.value)}
                 disabled={savingTarget}
-                className="min-h-11 w-28 rounded-md border border-border-strong bg-canvas px-3 py-2 font-mono text-xs tabular-nums text-ink-primary sm:min-h-9"
+                className="min-h-11 w-24 rounded-md border border-border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs tabular-nums text-ink-primary sm:min-h-8"
               />
             </div>
             <button
               type="submit"
               disabled={savingTarget}
-              className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3.5 py-2 text-xs font-semibold text-ink-primary transition-colors hover:border-accent hover:text-accent-hover disabled:opacity-60 sm:min-h-9"
+              className="min-h-11 rounded-md border border-border-strong bg-surface-elevated px-3 py-1.5 text-xs font-medium text-ink-primary transition-colors hover:border-ink-secondary disabled:opacity-60 sm:min-h-8"
             >
-              {savingTarget ? "Saving..." : "Set Target"}
+              {savingTarget ? "Saving..." : "Set"}
             </button>
           </form>
         </div>
 
         {(targetErr || targetMsg) && (
-          <div className="px-5 pb-4 sm:px-6">
+          <div>
             {targetErr && (
               <p role="alert" className="text-xs text-red-300">
                 {targetErr}
@@ -164,29 +164,29 @@ export function TodayTab({
           </div>
         )}
 
-        {/* Hairline-divided KPI strip (no nested boxes) */}
-        <div className="grid grid-cols-2 divide-y divide-border-subtle border-t border-border-subtle sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="px-5 py-3.5 sm:px-6">
+        {/* Quiet typographic KPI row */}
+        <div className="grid grid-cols-2 gap-6 pt-1 sm:grid-cols-4">
+          <div>
             <span className="block text-xs text-ink-muted">SR Quota Left</span>
-            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-accent-hover">
+            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-accent-hover">
               {queue ? `${queue.remaining_quota}/${queue.daily_review_cap}` : "-"}
             </span>
           </div>
-          <div className="px-5 py-3.5 sm:px-6">
+          <div>
             <span className="block text-xs text-ink-muted">Done Today</span>
-            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-ink-primary">
+            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-ink-primary">
               {queue ? queue.reviewed_today : "-"}
             </span>
           </div>
-          <div className="px-5 py-3.5 sm:px-6">
+          <div>
             <span className="block text-xs text-ink-muted">7-Day Reviews</span>
-            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-ink-primary">
+            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-ink-primary">
               {summary ? summary.reviews_last_7_days : "-"}
             </span>
           </div>
-          <div className="px-5 py-3.5 sm:px-6">
+          <div>
             <span className="block text-xs text-ink-muted">Upsolve Backlog</span>
-            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-ink-primary">
+            <span className="mt-1 block font-mono text-lg font-semibold tabular-nums text-ink-primary">
               {summary ? summary.status_counts.to_upsolve : "-"}
             </span>
           </div>
@@ -195,34 +195,29 @@ export function TodayTab({
 
       {/* 4-Slot Daily Recipe */}
       <div className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border-subtle pb-3.5">
-          <div>
-            <h3 className="text-base font-semibold tracking-tight text-ink-primary">
-              4-Slot Daily Recipe
-            </h3>
-            <p className="mt-0.5 text-xs text-ink-secondary">
-              Balanced mix of spaced repetition, weakness attack, speed drill, and blind spots.
-            </p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="text-sm font-semibold tracking-tight text-ink-primary">
+            Daily Recipe
+          </h3>
           <button
             type="button"
             disabled={generating || (recs !== null && recs.catalog_count === 0)}
             onClick={() => void onGenerateRecs()}
-            className="min-h-11 rounded-md bg-accent px-4 py-2 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-60 sm:min-h-9"
+            className="min-h-11 rounded-md bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-hover disabled:opacity-60 sm:min-h-8"
           >
-            {generating ? "Generating..." : "Generate Today's Plan"}
+            {generating ? "Generating..." : "Generate Plan"}
           </button>
         </div>
 
         {recs && recs.catalog_count === 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-950/30 p-4 text-xs text-amber-100">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-strong bg-surface p-4 text-xs text-ink-secondary">
             <span>
-              Catalog cache is empty. Open Diagnose and click Sync Catalog once to unlock daily recommendations.
+              Sync the Codeforces catalog in Diagnose once to unlock daily recommendations.
             </span>
             <button
               type="button"
               onClick={onGoToDiagnose}
-              className="min-h-11 rounded-md border border-amber-400/50 bg-amber-500/20 px-3 py-1.5 font-semibold text-amber-100 hover:bg-amber-500/30 sm:min-h-8"
+              className="min-h-11 rounded-md border border-border-strong px-3 py-1.5 font-medium text-ink-primary hover:border-ink-secondary sm:min-h-8"
             >
               Open Diagnose
             </button>
@@ -230,16 +225,16 @@ export function TodayTab({
         )}
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {/* Slot 1: SR & Micro-Upsolve */}
-          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-accent bg-surface p-4 sm:p-5">
+          {/* Slot 1 */}
+          <div className="rounded-lg border border-border-subtle bg-surface p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs font-semibold text-accent-hover">
-                01 · SR &amp; Micro-Upsolve
+              <span className="font-mono text-xs text-ink-secondary">
+                01 · SR &amp; Upsolve
               </span>
               <button
                 type="button"
                 onClick={onGoToQueue}
-                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
+                className="text-xs text-ink-muted hover:text-ink-primary"
               >
                 Open Queue
               </button>
@@ -252,34 +247,30 @@ export function TodayTab({
                     className="flex items-center justify-between gap-3 py-2.5 text-xs"
                   >
                     <span className="min-w-0 truncate text-ink-primary">
-                      <span className="mr-2 font-mono font-semibold text-accent-hover">
-                        {item.code}
-                      </span>
+                      <span className="mr-2 font-mono text-ink-muted">{item.code}</span>
                       {item.name}
                     </span>
                     <span className="shrink-0 font-mono tabular-nums text-ink-muted">
-                      {item.rating ?? "Unrated"}
+                      {item.rating ?? "-"}
                     </span>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="mt-3 text-xs text-ink-muted">
-                No reviews remaining for today.
-              </p>
+              <p className="mt-3 text-xs text-ink-muted">No reviews remaining today.</p>
             )}
           </div>
 
-          {/* Slot 2: Weakness Attack */}
-          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-red-500/75 bg-surface p-4 sm:p-5">
+          {/* Slot 2 */}
+          <div className="rounded-lg border border-border-subtle bg-surface p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs font-semibold text-red-300">
+              <span className="font-mono text-xs text-ink-secondary">
                 02 · {RECOMMENDATION_MODE_LABELS.weakness_attack}
               </span>
               <button
                 type="button"
                 onClick={onGoToRecommend}
-                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
+                className="text-xs text-ink-muted hover:text-ink-primary"
               >
                 View All
               </button>
@@ -295,11 +286,9 @@ export function TodayTab({
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="min-w-0 truncate font-medium text-ink-primary hover:text-accent-hover hover:underline"
+                      className="min-w-0 truncate text-ink-primary hover:text-accent-hover hover:underline"
                     >
-                      <span className="mr-2 font-mono font-semibold text-accent-hover">
-                        {item.code}
-                      </span>
+                      <span className="mr-2 font-mono text-ink-muted">{item.code}</span>
                       {item.name}
                     </a>
                     <span className="shrink-0 font-mono tabular-nums text-ink-muted">
@@ -310,21 +299,21 @@ export function TodayTab({
               </ul>
             ) : (
               <p className="mt-3 text-xs text-ink-muted">
-                Generate today&apos;s plan to pick targeted weakness problems.
+                Generate plan to pick weakness problems.
               </p>
             )}
           </div>
 
-          {/* Slot 3: Speed Drill */}
-          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-amber-500/75 bg-surface p-4 sm:p-5">
+          {/* Slot 3 */}
+          <div className="rounded-lg border border-border-subtle bg-surface p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs font-semibold text-amber-300">
+              <span className="font-mono text-xs text-ink-secondary">
                 03 · {RECOMMENDATION_MODE_LABELS.speed_drill}
               </span>
               <button
                 type="button"
                 onClick={onGoToRecommend}
-                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
+                className="text-xs text-ink-muted hover:text-ink-primary"
               >
                 View All
               </button>
@@ -340,11 +329,9 @@ export function TodayTab({
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="min-w-0 truncate font-medium text-ink-primary hover:text-accent-hover hover:underline"
+                      className="min-w-0 truncate text-ink-primary hover:text-accent-hover hover:underline"
                     >
-                      <span className="mr-2 font-mono font-semibold text-accent-hover">
-                        {item.code}
-                      </span>
+                      <span className="mr-2 font-mono text-ink-muted">{item.code}</span>
                       {item.name}
                     </a>
                     <span className="shrink-0 font-mono tabular-nums text-ink-muted">
@@ -355,21 +342,21 @@ export function TodayTab({
               </ul>
             ) : (
               <p className="mt-3 text-xs text-ink-muted">
-                Generate today&apos;s plan to pick a 15-25 min cleanliness drill.
+                Generate plan to pick a speed drill.
               </p>
             )}
           </div>
 
-          {/* Slot 4: Blind Spot / Stretch */}
-          <div className="overflow-hidden rounded-xl border border-border-subtle border-t-2 border-t-sky-500/75 bg-surface p-4 sm:p-5">
+          {/* Slot 4 */}
+          <div className="rounded-lg border border-border-subtle bg-surface p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-xs font-semibold text-sky-300">
+              <span className="font-mono text-xs text-ink-secondary">
                 04 · {RECOMMENDATION_MODE_LABELS.stretch}
               </span>
               <button
                 type="button"
                 onClick={onGoToRecommend}
-                className="text-xs font-medium text-ink-secondary hover:text-accent-hover hover:underline"
+                className="text-xs text-ink-muted hover:text-ink-primary"
               >
                 View All
               </button>
@@ -385,11 +372,9 @@ export function TodayTab({
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="min-w-0 truncate font-medium text-ink-primary hover:text-accent-hover hover:underline"
+                      className="min-w-0 truncate text-ink-primary hover:text-accent-hover hover:underline"
                     >
-                      <span className="mr-2 font-mono font-semibold text-accent-hover">
-                        {item.code}
-                      </span>
+                      <span className="mr-2 font-mono text-ink-muted">{item.code}</span>
                       {item.name}
                     </a>
                     <span className="shrink-0 font-mono tabular-nums text-ink-muted">
@@ -400,7 +385,7 @@ export function TodayTab({
               </ul>
             ) : (
               <p className="mt-3 text-xs text-ink-muted">
-                Generate today&apos;s plan to close a rating-band coverage gap.
+                Generate plan to close a coverage gap.
               </p>
             )}
           </div>

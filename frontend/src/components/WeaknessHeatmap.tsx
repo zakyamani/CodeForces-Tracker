@@ -47,17 +47,39 @@ function verdictBadgeClass(verdict: DominantVerdict): string {
   return "bg-sky-500/20 text-sky-200 border-sky-400/40";
 }
 
+type WeaknessTier = "weak" | "needs_work" | "average" | "strong";
+
+function getWeaknessTier(score: number): WeaknessTier {
+  if (score >= 30) return "weak";
+  if (score >= 18) return "needs_work";
+  if (score >= 10) return "average";
+  return "strong";
+}
+
+function weaknessTierLabel(tier: WeaknessTier): string {
+  if (tier === "weak") return "Weak";
+  if (tier === "needs_work") return "Needs Work";
+  if (tier === "average") return "Average";
+  return "Strong";
+}
+
 function cellColorClass(cell: SubmissionHeatmapCell, metric: HeatmapMetric): string {
   if (metric === "solve_rate") {
-    if (cell.solve_rate_pct >= 80) return "bg-accent-soft text-accent-hover hover:bg-emerald-950";
-    if (cell.solve_rate_pct >= 50) return "bg-emerald-950/80 text-emerald-100 hover:bg-emerald-900/80";
-    if (cell.solve_rate_pct >= 25) return "bg-amber-950/80 text-amber-100 hover:bg-amber-900/80";
-    return "bg-red-950/80 text-red-100 hover:bg-red-900/80";
+    if (cell.solve_rate_pct >= 90) {
+      return "bg-emerald-950/85 text-emerald-200 hover:bg-emerald-900/85";
+    }
+    if (cell.solve_rate_pct >= 70) {
+      return "bg-surface-elevated text-ink-primary hover:bg-border-subtle";
+    }
+    if (cell.solve_rate_pct >= 40) {
+      return "bg-amber-950/85 text-amber-200 hover:bg-amber-900/85";
+    }
+    return "bg-red-950/90 text-red-200 hover:bg-red-900/90";
   }
   if (metric === "solved") {
-    if (cell.solved === 0) return "bg-canvas text-ink-muted hover:bg-surface-elevated";
-    if (cell.solved >= 5) return "bg-accent-soft text-accent-hover hover:bg-emerald-950";
-    return "bg-emerald-950/80 text-emerald-100 hover:bg-emerald-900/80";
+    if (cell.solved === 0) return "bg-red-950/70 text-red-200 hover:bg-red-900/80";
+    if (cell.solved >= 5) return "bg-emerald-950/85 text-emerald-200 hover:bg-emerald-900/85";
+    return "bg-surface-elevated text-ink-primary hover:bg-border-subtle";
   }
   if (metric === "wa" || metric === "tle" || metric === "re" || metric === "mle") {
     const val =
@@ -68,25 +90,32 @@ function cellColorClass(cell: SubmissionHeatmapCell, metric: HeatmapMetric): str
           : metric === "re"
             ? cell.re_cnt
             : cell.mle_cnt;
-    if (val === 0) return "bg-canvas text-ink-muted hover:bg-surface-elevated";
-    if (val >= 8) return "bg-red-950/80 text-red-100 hover:bg-red-900/80";
-    if (val >= 3) return "bg-amber-950/80 text-amber-100 hover:bg-amber-900/80";
+    if (val === 0) return "bg-emerald-950/60 text-emerald-300/80 hover:bg-emerald-950/80";
+    if (val >= 6) return "bg-red-950/90 text-red-200 hover:bg-red-900/90";
+    if (val >= 2) return "bg-amber-950/85 text-amber-200 hover:bg-amber-900/85";
     return "bg-surface-elevated text-ink-primary hover:bg-border-subtle";
   }
-  // Default: weakness score
-  if (cell.weakness_score >= 60) return "bg-red-950/80 text-red-100 hover:bg-red-900/80";
-  if (cell.weakness_score >= 40) return "bg-amber-950/80 text-amber-100 hover:bg-amber-900/80";
-  if (cell.weakness_score >= 22) return "bg-emerald-950/80 text-emerald-100 hover:bg-emerald-900/80";
-  return "bg-accent-soft text-accent-hover hover:bg-emerald-950";
+  // Default: weakness score (4-tier distinct palette)
+  const tier = getWeaknessTier(cell.weakness_score);
+  if (tier === "weak") return "bg-red-950/90 text-red-100 hover:bg-red-900/90";
+  if (tier === "needs_work") return "bg-amber-950/85 text-amber-100 hover:bg-amber-900/85";
+  if (tier === "average") return "bg-surface-elevated text-ink-primary hover:bg-border-subtle";
+  return "bg-emerald-950/80 text-emerald-200 hover:bg-emerald-900/80";
 }
 
-function cellBorderClass(cell: SubmissionHeatmapCell): string {
-  if (cell.confidence === "low") {
-    return "border-dashed border-amber-400/70";
+function cellBorderClass(cell: SubmissionHeatmapCell, metric: HeatmapMetric): string {
+  const dash = cell.confidence === "low" ? "border-dashed" : "border-solid";
+  if (metric === "solve_rate") {
+    if (cell.solve_rate_pct < 40) return `${dash} border-red-500/80`;
+    if (cell.solve_rate_pct < 70) return `${dash} border-amber-500/75`;
+    if (cell.solve_rate_pct < 90) return `${dash} border-border-strong`;
+    return `${dash} border-emerald-500/70`;
   }
-  if (cell.weakness_score >= 60) return "border-red-500/60";
-  if (cell.weakness_score >= 40) return "border-amber-500/60";
-  return "border-accent/40";
+  const tier = getWeaknessTier(cell.weakness_score);
+  if (tier === "weak") return `${dash} border-red-500/80`;
+  if (tier === "needs_work") return `${dash} border-amber-500/75`;
+  if (tier === "average") return `${dash} border-border-strong`;
+  return `${dash} border-emerald-500/70`;
 }
 
 function formatMetricValue(cell: SubmissionHeatmapCell, metric: HeatmapMetric): string {
@@ -116,6 +145,7 @@ export function WeaknessHeatmap({
   const [mode, setMode] = useState<HeatmapMode>("submissions");
   const [windowDays, setWindowDays] = useState<number | null>(null);
   const [metric, setMetric] = useState<HeatmapMetric>("weakness");
+  const [weakOnly, setWeakOnly] = useState(false);
 
   const [data, setData] = useState<SubmissionHeatmapResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -173,6 +203,38 @@ export function WeaknessHeatmap({
     }
     return map;
   }, [data]);
+
+  const topWeakCells = useMemo(() => {
+    if (!data) return [];
+    return [...data.cells]
+      .sort((a, b) => b.weakness_score - a.weakness_score)
+      .slice(0, 4);
+  }, [data]);
+
+  const strongestCells = useMemo(() => {
+    if (!data) return [];
+    const reliable = data.cells.filter((c) => c.attempted >= 3);
+    const pool = reliable.length > 0 ? reliable : data.cells;
+    return [...pool]
+      .sort((a, b) => a.weakness_score - b.weakness_score)
+      .slice(0, 4);
+  }, [data]);
+
+  const sortedTags = useMemo(() => {
+    if (!data) return [];
+    const maxScoreByTag = new Map<string, number>();
+    for (const cell of data.cells) {
+      const prev = maxScoreByTag.get(cell.tag) ?? -1;
+      if (cell.weakness_score > prev) {
+        maxScoreByTag.set(cell.tag, cell.weakness_score);
+      }
+    }
+    const ordered = [...data.tags].sort(
+      (a, b) => (maxScoreByTag.get(b) ?? 0) - (maxScoreByTag.get(a) ?? 0)
+    );
+    if (!weakOnly) return ordered;
+    return ordered.filter((tag) => (maxScoreByTag.get(tag) ?? 0) >= 18);
+  }, [data, weakOnly]);
 
   async function openCell(cell: SubmissionHeatmapCell) {
     setSelectedCell(cell);
@@ -402,78 +464,213 @@ export function WeaknessHeatmap({
       )}
 
       {!loading && !error && data && data.tags.length > 0 && (
-        <div className="overflow-x-auto rounded-lg border border-border-subtle bg-surface p-3 sm:p-4">
-          <div className="min-w-[800px]">
-            {/* Header Row */}
-            <div className="mb-2 grid grid-cols-[180px_repeat(7,minmax(84px,1fr))] gap-2 text-xs font-semibold text-ink-secondary">
-              <div className="px-2 py-1">Tag</div>
-              {data.rating_bands.map((band) => (
-                <div key={band} className="px-1 py-1 text-center font-mono">
-                  {RATING_BAND_LABELS[band]}
-                </div>
-              ))}
+        <div className="space-y-4">
+          {/* Minimal Inline Summary: Weakest vs Strongest */}
+          <div className="grid grid-cols-1 gap-4 rounded-lg border border-border-subtle bg-surface p-4 lg:grid-cols-2">
+            <div>
+              <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-red-300">
+                Weakest
+              </span>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {topWeakCells.map((cell) => (
+                  <button
+                    key={`${cell.tag}-${cell.rating_band}`}
+                    type="button"
+                    onClick={() => void openCell(cell)}
+                    className="inline-flex min-h-9 items-center gap-2 rounded-md border border-red-500/35 bg-red-950/30 px-2.5 py-1 font-mono text-xs transition-colors hover:border-red-400/70"
+                  >
+                    <span className="text-ink-primary">{cell.tag}</span>
+                    <span className="text-ink-muted">
+                      {RATING_BAND_LABELS[cell.rating_band]}
+                    </span>
+                    <span className="font-semibold tabular-nums text-red-300">
+                      {cell.weakness_score.toFixed(1)}
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Matrix Rows */}
-            <div className="space-y-2">
-              {data.tags.map((tag) => (
-                <div
-                  key={tag}
-                  className="grid grid-cols-[180px_repeat(7,minmax(84px,1fr))] items-center gap-2"
-                >
-                  <div
-                    className="truncate px-2 font-mono text-xs font-medium text-ink-primary"
-                    title={tag}
+            <div className="border-t border-border-subtle pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+              <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-emerald-300">
+                Strongest
+              </span>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {strongestCells.map((cell) => (
+                  <button
+                    key={`${cell.tag}-${cell.rating_band}`}
+                    type="button"
+                    onClick={() => void openCell(cell)}
+                    className="inline-flex min-h-9 items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-950/25 px-2.5 py-1 font-mono text-xs transition-colors hover:border-emerald-400/65"
                   >
-                    {tag}
-                  </div>
-                  {data.rating_bands.map((band) => {
-                    const cell = cellMap.get(`${tag}::${band}`);
-                    if (!cell) {
-                      return (
-                        <div
-                          key={band}
-                          aria-label={`${tag} ${RATING_BAND_LABELS[band]} empty`}
-                          className="flex h-16 items-center justify-center rounded-md border border-border-subtle/50 bg-canvas font-mono text-xs text-ink-muted/40"
-                        >
-                          -
-                        </div>
-                      );
-                    }
+                    <span className="text-ink-primary">{cell.tag}</span>
+                    <span className="text-ink-muted">
+                      {RATING_BAND_LABELS[cell.rating_band]}
+                    </span>
+                    <span className="font-semibold tabular-nums text-emerald-300">
+                      {cell.weakness_score.toFixed(1)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Quiet Color Legend + Weak Only Filter */}
+          <div className="flex flex-col gap-3 px-1 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-ink-secondary">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-sm border border-red-500 bg-red-950"
+                />
+                <span>Weak (&ge;30)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-sm border border-amber-500 bg-amber-950"
+                />
+                <span>Needs Work (18-29)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-sm border border-border-strong bg-surface-elevated"
+                />
+                <span>Average (10-17)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-sm border border-emerald-500 bg-emerald-950"
+                />
+                <span>Strong (&lt;10)</span>
+              </span>
+              <span className="inline-flex items-center gap-1.5 text-ink-muted">
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-sm border border-dashed border-ink-secondary bg-canvas"
+                />
+                <span>Low sample (&lt;3)</span>
+              </span>
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={weakOnly}
+              onClick={() => setWeakOnly((prev) => !prev)}
+              className={`min-h-11 shrink-0 rounded-md border px-3 py-1 font-mono text-xs transition-colors sm:min-h-8 ${
+                weakOnly
+                  ? "border-red-400/70 bg-red-950/50 text-red-200"
+                  : "border-border-subtle text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+              }`}
+            >
+              {weakOnly ? "Weak Tags Only" : "Filter: Weak Only"}
+            </button>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-border-subtle bg-surface p-3 sm:p-4">
+            {sortedTags.length === 0 ? (
+              <p className="py-6 text-center text-xs text-ink-secondary">
+                No tags meet the Weak / Needs Work threshold (&ge;18) for this filter.
+              </p>
+            ) : (
+              <div className="min-w-[800px]">
+                {/* Header Row */}
+                <div className="mb-2 grid grid-cols-[185px_repeat(7,minmax(84px,1fr))] gap-2 text-xs font-semibold text-ink-secondary">
+                  <div className="px-2 py-1">Tag (weakest first)</div>
+                  {data.rating_bands.map((band) => (
+                    <div key={band} className="px-1 py-1 text-center font-mono">
+                      {RATING_BAND_LABELS[band]}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Matrix Rows */}
+                <div className="space-y-2">
+                  {sortedTags.map((tag) => {
+                    const rowMax = data.rating_bands.reduce((max, b) => {
+                      const c = cellMap.get(`${tag}::${b}`);
+                      return c ? Math.max(max, c.weakness_score) : max;
+                    }, 0);
+                    const rowTier = getWeaknessTier(rowMax);
+                    const dotColor =
+                      rowTier === "weak"
+                        ? "bg-red-500"
+                        : rowTier === "needs_work"
+                          ? "bg-amber-400"
+                          : rowTier === "average"
+                            ? "bg-ink-muted"
+                            : "bg-emerald-400";
+
                     return (
-                      <button
-                        key={band}
-                        type="button"
-                        data-testid={`heatmap-cell-${tag}-${band}`}
-                        data-confidence={cell.confidence}
-                        onClick={() => void openCell(cell)}
-                        className={`relative flex h-16 flex-col items-center justify-center rounded-md border px-1 py-1 font-mono transition-colors ${cellColorClass(
-                          cell,
-                          metric
-                        )} ${cellBorderClass(cell)}`}
-                        title={`${tag} (${RATING_BAND_LABELS[band]}): W=${cell.weakness_score}, ${cell.solved}/${cell.attempted} solved, WA=${cell.wa_cnt}, TLE=${cell.tle_cnt}, RE=${cell.re_cnt}, MLE=${cell.mle_cnt}`}
+                      <div
+                        key={tag}
+                        className="grid grid-cols-[185px_repeat(7,minmax(84px,1fr))] items-center gap-2"
                       >
-                        <span className="text-sm font-semibold tabular-nums">
-                          {formatMetricValue(cell, metric)}
-                        </span>
-                        <span className="text-[10px] tabular-nums opacity-85">
-                          {cell.solved}/{cell.attempted}
-                        </span>
-                        {cell.dominant_verdict && (
+                        <div
+                          className="flex min-w-0 items-center gap-2 px-2 font-mono text-xs font-medium text-ink-primary"
+                          title={`${tag} (max weakness ${rowMax.toFixed(1)} - ${weaknessTierLabel(rowTier)})`}
+                        >
                           <span
-                            className={`mt-0.5 rounded border px-1 text-[9px] font-semibold leading-tight ${verdictBadgeClass(
-                              cell.dominant_verdict
-                            )}`}
-                          >
-                            {cell.dominant_verdict}
-                          </span>
-                        )}
-                      </button>
+                            aria-hidden="true"
+                            className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
+                          />
+                          <span className="truncate">{tag}</span>
+                        </div>
+                        {data.rating_bands.map((band) => {
+                          const cell = cellMap.get(`${tag}::${band}`);
+                          if (!cell) {
+                            return (
+                              <div
+                                key={band}
+                                aria-label={`${tag} ${RATING_BAND_LABELS[band]} empty`}
+                                className="flex h-16 items-center justify-center rounded-md border border-border-subtle/50 bg-canvas font-mono text-xs text-ink-muted/40"
+                              >
+                                -
+                              </div>
+                            );
+                          }
+                          const cellTier = getWeaknessTier(cell.weakness_score);
+                          return (
+                            <button
+                              key={band}
+                              type="button"
+                              data-testid={`heatmap-cell-${tag}-${band}`}
+                              data-confidence={cell.confidence}
+                              data-tier={cellTier}
+                              onClick={() => void openCell(cell)}
+                              className={`relative flex h-16 flex-col items-center justify-center rounded-md border px-1 py-1 font-mono transition-colors ${cellColorClass(
+                                cell,
+                                metric
+                              )} ${cellBorderClass(cell, metric)}`}
+                              title={`${tag} (${RATING_BAND_LABELS[band]}): ${weaknessTierLabel(cellTier)} · W=${cell.weakness_score}, ${cell.solved}/${cell.attempted} solved, WA=${cell.wa_cnt}, TLE=${cell.tle_cnt}, RE=${cell.re_cnt}, MLE=${cell.mle_cnt}`}
+                            >
+                              <span className="text-sm font-semibold tabular-nums">
+                                {formatMetricValue(cell, metric)}
+                              </span>
+                              <span className="text-[10px] tabular-nums opacity-85">
+                                {cell.solved}/{cell.attempted}
+                              </span>
+                              {cell.dominant_verdict && (
+                                <span
+                                  className={`mt-0.5 rounded border px-1 text-[9px] font-semibold leading-tight ${verdictBadgeClass(
+                                    cell.dominant_verdict
+                                  )}`}
+                                >
+                                  {cell.dominant_verdict}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
                     );
                   })}
                 </div>
-              ))}
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}
