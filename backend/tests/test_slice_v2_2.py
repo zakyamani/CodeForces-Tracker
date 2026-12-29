@@ -197,7 +197,7 @@ def test_weakness_heatmap_smoothing_pulls_small_sample_toward_prior(
         (c["tag"], c["rating_band"]): c
         for c in client.get("/analytics/weakness-heatmap").json()["cells"]
     }
-    geom = cells[("geometry", "lt_1400")]
+    geom = cells[("geometry", "1200_1399")]
     assert geom["confidence"] == "low"
     # With alpha=3 and global prior L0 = 1/11 ≈ 0.0909:
     # smoothed L = (1 + 3*(1/11)) / (1 + 3) ≈ 0.3182 (far below raw 1.0)
@@ -243,3 +243,172 @@ def test_weakness_heatmap_cell_drilldown(client: TestClient) -> None:
     assert body["rating_band"] == "1600_1799"
     assert body["root_cause_counts"] == [{"root_cause": "observation", "count": 2}]
     assert {item["code"] for item in body["items"]} == {"2120A", "2120B"}
+
+
+def _insert_sub(
+    conn,
+    sub_id: int,
+    problem_id: int,
+    verdict: str,
+    participant_type: str = "CONTESTANT",
+    handle: str = "coder",
+    submitted_at: str = "2026-12-20T10:00:00Z",
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO cf_submissions (
+            submission_id, problem_id, handle, verdict, participant_type, submitted_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (sub_id, problem_id, handle, verdict, participant_type, submitted_at),
+    )
+
+
+def test_submission_heatmap_cutoff_cap_normalization_and_contest_only(
+    client: TestClient,
+) -> None:
+    conn = get_connection()
+    try:
+        # Problem 1 (1600, dp): 1 WA, 1 CHALLENGED (->WA), 1 CE (ignored),
+        # 1 OK (first_ac_sub_id=104), then 3 post-AC TLE/WA (MUST be ignored!)
+        c1 = conn.execute(
+            """
+            INSERT INTO problems (platform, external_id, contest_id, problem_index, name, rating, url)
+            VALUES ('codeforces', 'cf:2200:A', 2200, 'A', 'Post AC Noise', 1600, 'https://codeforces.com/contest/2200/problem/A')
+            """
+        )
+        p1 = int(c1.lastrowid)
+        conn.execute("INSERT INTO problem_tags (problem_id, tag) VALUES (?, 'dp')", (p1,))
+        _insert_sub(conn, 101, p1, "WRONG_ANSWER", "CONTESTANT")
+        _insert_sub(conn, 102, p1, "CHALLENGED", "CONTESTANT")
+        _insert_sub(conn, 103, p1, "COMPILATION_ERROR", "CONTESTANT")
+        _insert_sub(conn, 104, p1, "OK", "CONTESTANT")
+        # Post-AC noise (id > 104)
+        _insert_sub(conn, 105, p1, "WRONG_ANSWER", "PRACTICE")
+        _insert_sub(conn, 106, p1, "TIME_LIMIT_EXCEEDED", "PRACTICE")
+        _insert_sub(conn, 107, p1, "MEMORY_LIMIT_EXCEEDED", "PRACTICE")
+
+        # Problem 2 (1650, dp): Spam 12 WA in PRACTICE (unsolved) -> error score MUST cap at 1.0
+        c2 = conn.execute(
+            """
+            INSERT INTO problems (platform, external_id, contest_id, problem_index, name, rating, url)
+            VALUES ('codeforces', 'cf:2200:B', 2200, 'B', 'WA Spam', 1650, 'https://codeforces.com/contest/2200/problem/B')
+            """
+        )
+        p2 = int(c2.lastrowid)
+        conn.execute("INSERT INTO problem_tags (problem_id, tag) VALUES (?, 'dp')", (p2,))
+        for idx in range(12):
+            _insert_sub(conn, 200 + idx, p2, "WRONG_ANSWER", "PRACTICE")
+
+        # Problem 3 (1100, greedy): 1 IDLENESS_LIMIT_EXCEEDED (->TLE) in VIRTUAL, unsolved
+        c3 = conn.execute(
+            """
+            INSERT INTO problems (platform, external_id, contest_id, problem_index, name, rating, url)
+            VALUES ('codeforces', 'cf:2200:C', 2200, 'C', 'ILE Problem', 1100, 'https://codeforces.com/contest/2200/problem/C')
+            """
+        )
+        p3 = int(c3.lastrowid)
+        conn.execute("INSERT INTO problem_tags (problem_id, tag) VALUES (?, 'greedy')", (p3,))
+        _insert_sub(conn, 301, p3, "IDLENESS_LIMIT_EXCEEDED", "VIRTUAL")
+
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 1) All submissions (contest_only=0)
+    res_all = client.get("/analytics/submission-heatmap", params={"contest_only": 0})
+    assert res_all.status_code == 200
+    body_all = res_all.json()
+    assert body_all["alpha"] == 2.0
+    assert body_all["total_attempted_unique"] == 3
+    assert body_all["total_solved_unique"] == 1
+    cells_all = {(c["tag"], c["rating_band"]): c for c in body_all["cells"]}
+
+    dp_all = cells_all[("dp", "1600_1799")]
+    assert dp_all["attempted"] == 2
+    assert dp_all["solved"] == 1
+    assert dp_all["unsolved"] == 1
+    # p1: 1 WA + 1 CHALLENGED = 2 WA (post-AC ignored, CE ignored)
+    # p2: 12 WA
+    assert dp_all["wa_cnt"] == 14
+    assert dp_all["tle_cnt"] == 0
+    assert dp_all["mle_cnt"] == 0
+    assert dp_all["dominant_verdict"] == "WA"
+    assert dp_all["confidence"] == "low"
+    # Verify error score cap: p1 err = min(1, 2/5) = 0.4, p2 err = min(1, 12/5) = 1.0
+    # p3 err = min(1, 1.2/5) = 0.24
+    # global prior e0 = (0.4 + 1.0 + 0.24) / 3 = 0.546667
+    # smoothed_error for dp = (1.4 + 2 * 0.546667) / 4 = 0.6233
+    assert 0.60 <= dp_all["smoothed_error"] <= 0.65
+
+    greedy_all = cells_all[("greedy", "lt_1200")]
+    assert greedy_all["tle_cnt"] == 1
+    assert greedy_all["dominant_verdict"] == "TLE"
+
+    # 2) Contest only (contest_only=1): p2 (PRACTICE) excluded!
+    res_contest = client.get("/analytics/submission-heatmap", params={"contest_only": 1})
+    assert res_contest.status_code == 200
+    body_contest = res_contest.json()
+    assert body_contest["total_attempted_unique"] == 2
+    cells_contest = {(c["tag"], c["rating_band"]): c for c in body_contest["cells"]}
+    dp_contest = cells_contest[("dp", "1600_1799")]
+    assert dp_contest["attempted"] == 1
+    assert dp_contest["solved"] == 1
+    assert dp_contest["wa_cnt"] == 2
+    assert dp_contest["solve_rate_pct"] == 100.0
+
+    # 3) Cell drill-down
+    detail_res = client.get(
+        "/analytics/submission-heatmap/cell",
+        params={"tag": "dp", "rating_band": "1600_1799", "contest_only": 0},
+    )
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["solved"] == 1
+    assert detail["wa_cnt"] == 14
+    assert len(detail["problems"]) == 2
+    assert all(p["in_upsolve"] is False for p in detail["problems"])
+
+
+def test_submission_heatmap_hybrid_mode_blends_reviews(client: TestClient) -> None:
+    created = client.post(
+        "/items",
+        json={
+            "url": "https://codeforces.com/contest/2210/problem/A",
+            "name": "Hybrid Problem",
+            "rating": 1400,
+        },
+    ).json()
+    conn = get_connection()
+    try:
+        conn.execute(
+            "INSERT INTO problem_tags (problem_id, tag) VALUES (?, 'dp')",
+            (created["problem_id"],),
+        )
+        _insert_sub(conn, 501, created["problem_id"], "OK", "CONTESTANT")
+        conn.execute(
+            """
+            INSERT INTO review_logs (
+                upsolve_item_id, reviewed_at, review_mode, quality_raw, quality_eff,
+                hints_used, used_solution_outline, prev_interval_days, new_interval_days,
+                prev_ease_factor, new_ease_factor, reverted_at
+            )
+            VALUES (?, '2026-12-25T10:00:00Z', 'mental', 0, 0, 0, 0, 0, 1, 2.5, 1.7, NULL)
+            """,
+            (created["id"],),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    sub_only = client.get("/analytics/submission-heatmap", params={"mode": "submissions"}).json()
+    hybrid = client.get("/analytics/submission-heatmap", params={"mode": "hybrid"}).json()
+    assert sub_only["mode"] == "submissions"
+    assert hybrid["mode"] == "hybrid"
+
+    sub_score = sub_only["cells"][0]["weakness_score"]
+    hybrid_score = hybrid["cells"][0]["weakness_score"]
+    # Since review had a total lapse (q_eff=0), hybrid score must be strictly higher than 0-error submission score
+    assert hybrid["cells"][0]["submission_weakness_score"] == sub_score
+    assert hybrid_score > sub_score

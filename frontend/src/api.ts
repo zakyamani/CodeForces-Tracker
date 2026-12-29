@@ -4,6 +4,7 @@ import type {
   CreateItemPayload,
   DailyQueue,
   HealthStatus,
+  HeatmapMode,
   HintType,
   IntervalPreviewResponse,
   ItemFilters,
@@ -14,6 +15,8 @@ import type {
   ReviewPayload,
   ReviewResult,
   RootCause,
+  SubmissionHeatmapCellDetailResponse,
+  SubmissionHeatmapResponse,
   SyncResult,
   SyncState,
   UndoReviewResponse,
@@ -94,6 +97,48 @@ export async function fetchAnalyticsSummary(): Promise<AnalyticsSummary> {
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
   return response.json() as Promise<AnalyticsSummary>;
+}
+
+export async function fetchSubmissionHeatmap(params: {
+  contest_only: 0 | 1;
+  window_days: number | null;
+  mode: HeatmapMode;
+}): Promise<SubmissionHeatmapResponse> {
+  const qs = new URLSearchParams({
+    contest_only: String(params.contest_only),
+    mode: params.mode,
+  });
+  if (params.window_days !== null) {
+    qs.set("window_days", String(params.window_days));
+  }
+  const response = await fetch(`${API_BASE}/analytics/submission-heatmap?${qs.toString()}`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<SubmissionHeatmapResponse>;
+}
+
+export async function fetchSubmissionHeatmapCell(params: {
+  tag: string;
+  rating_band: RatingBand;
+  contest_only: 0 | 1;
+  window_days: number | null;
+}): Promise<SubmissionHeatmapCellDetailResponse> {
+  const qs = new URLSearchParams({
+    tag: params.tag,
+    rating_band: params.rating_band,
+    contest_only: String(params.contest_only),
+  });
+  if (params.window_days !== null) {
+    qs.set("window_days", String(params.window_days));
+  }
+  const response = await fetch(
+    `${API_BASE}/analytics/submission-heatmap/cell?${qs.toString()}`
+  );
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<SubmissionHeatmapCellDetailResponse>;
 }
 
 export async function fetchWeaknessHeatmap(

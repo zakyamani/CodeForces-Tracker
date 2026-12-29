@@ -335,10 +335,20 @@ def create_companion_server(
 
             origin = self.headers.get("Origin")
             if not validate_companion_origin(origin):
+                # Drain small request body so Windows Winsock does not RST before client reads 403.
+                try:
+                    unread = int(self.headers.get("Content-Length") or 0)
+                    if 0 < unread <= 65536:
+                        self.rfile.read(unread)
+                except (ValueError, OSError):
+                    pass
+                body = b'{"detail":"Origin not allowed for local listener."}'
                 self.send_response(403)
                 self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
                 self.end_headers()
-                self.wfile.write(b'{"detail":"Origin not allowed for local listener."}')
+                self.wfile.write(body)
                 return
 
             raw_length = self.headers.get("Content-Length")
@@ -348,10 +358,13 @@ def create_companion_server(
                 content_length = -1
 
             if content_length < 0 or content_length > MAX_COMPANION_BODY_BYTES:
+                body = b'{"detail":"Invalid or oversized payload (max 1 MB)."}'
                 self.send_response(413 if content_length > MAX_COMPANION_BODY_BYTES else 400)
                 self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
                 self.end_headers()
-                self.wfile.write(b'{"detail":"Invalid or oversized payload (max 1 MB)."}')
+                self.wfile.write(body)
                 return
 
             body = self.rfile.read(content_length)

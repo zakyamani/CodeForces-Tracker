@@ -410,7 +410,10 @@ export function App() {
             onCapUpdated={refreshAllData}
           />
         ) : activeTab === "diagnose" ? (
-          <WeaknessHeatmap onPracticeCell={handlePracticeHeatmapCell} />
+          <WeaknessHeatmap
+            onPracticeCell={handlePracticeHeatmapCell}
+            onUpsolveAdded={refreshAllData}
+          />
         ) : (
           <>
             <AnalyticsSummary

@@ -197,7 +197,8 @@ export interface AnalyticsSummary {
 }
 
 export type RatingBand =
-  | "lt_1400"
+  | "lt_1200"
+  | "1200_1399"
   | "1400_1599"
   | "1600_1799"
   | "1800_1999"
@@ -205,6 +206,16 @@ export type RatingBand =
   | "unrated";
 
 export type ConfidenceLevel = "none" | "low" | "medium" | "high";
+export type DominantVerdict = "WA" | "TLE" | "RE" | "MLE";
+export type HeatmapMode = "submissions" | "hybrid";
+export type HeatmapMetric =
+  | "weakness"
+  | "solve_rate"
+  | "solved"
+  | "wa"
+  | "tle"
+  | "re"
+  | "mle";
 
 export interface HeatmapCell {
   tag: string;
@@ -238,8 +249,74 @@ export interface HeatmapCellDetailResponse {
   items: UpsolveItem[];
 }
 
+export interface SubmissionHeatmapCell {
+  tag: string;
+  rating_band: RatingBand;
+  solved: number;
+  attempted: number;
+  unsolved: number;
+  wa_cnt: number;
+  tle_cnt: number;
+  re_cnt: number;
+  mle_cnt: number;
+  solve_rate_pct: number;
+  smoothed_unsolved: number;
+  smoothed_error: number;
+  weakness_score: number;
+  submission_weakness_score: number;
+  dominant_verdict: DominantVerdict | null;
+  confidence: "low" | "medium" | "high";
+}
+
+export interface SubmissionHeatmapResponse {
+  handle: string | null;
+  contest_only: number;
+  window_days: number | null;
+  mode: HeatmapMode;
+  alpha: number;
+  prior_unsolved_rate: number;
+  prior_error_score: number;
+  total_attempted_unique: number;
+  total_solved_unique: number;
+  rating_bands: RatingBand[];
+  tags: string[];
+  cells: SubmissionHeatmapCell[];
+}
+
+export interface SubmissionHeatmapProblem {
+  problem_id: number;
+  code: string;
+  name: string;
+  rating: number | null;
+  url: string;
+  is_solved: boolean;
+  wa_cnt: number;
+  tle_cnt: number;
+  re_cnt: number;
+  mle_cnt: number;
+  in_upsolve: boolean;
+  upsolve_item_id: number | null;
+  status: ItemStatus | null;
+}
+
+export interface SubmissionHeatmapCellDetailResponse {
+  tag: string;
+  rating_band: RatingBand;
+  contest_only: number;
+  window_days: number | null;
+  solved: number;
+  attempted: number;
+  unsolved: number;
+  wa_cnt: number;
+  tle_cnt: number;
+  re_cnt: number;
+  mle_cnt: number;
+  problems: SubmissionHeatmapProblem[];
+}
+
 export const RATING_BAND_LABELS: Record<RatingBand, string> = {
-  lt_1400: "<1400",
+  lt_1200: "<1200",
+  "1200_1399": "1200–1399",
   "1400_1599": "1400–1599",
   "1600_1799": "1600–1799",
   "1800_1999": "1800–1999",
@@ -248,7 +325,8 @@ export const RATING_BAND_LABELS: Record<RatingBand, string> = {
 };
 
 export const RATING_BAND_RANGES: Record<RatingBand, { min: string; max: string }> = {
-  lt_1400: { min: "", max: "1399" },
+  lt_1200: { min: "", max: "1199" },
+  "1200_1399": { min: "1200", max: "1399" },
   "1400_1599": { min: "1400", max: "1599" },
   "1600_1799": { min: "1600", max: "1799" },
   "1800_1999": { min: "1800", max: "1999" },

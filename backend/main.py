@@ -23,6 +23,7 @@ from .schemas import (
     HealthResponse,
     HeatmapCell,
     HeatmapCellDetailResponse,
+    HeatmapMode,
     HintResponse,
     IntervalPreviewEntry,
     IntervalPreviewResponse,
@@ -36,6 +37,10 @@ from .schemas import (
     RootCauseStat,
     SettingsResponse,
     StatusCounts,
+    SubmissionHeatmapCell,
+    SubmissionHeatmapCellDetailResponse,
+    SubmissionHeatmapProblem,
+    SubmissionHeatmapResponse,
     SyncRequest,
     SyncResponse,
     SyncStateResponse,
@@ -492,7 +497,8 @@ def get_analytics_summary() -> AnalyticsSummaryResponse:
 
 
 RATING_BAND_ORDER: list[RatingBand] = [
-    "lt_1400",
+    "lt_1200",
+    "1200_1399",
     "1400_1599",
     "1600_1799",
     "1800_1999",
@@ -503,16 +509,432 @@ BAYES_ALPHA = 3.0
 FALLBACK_PRIOR_LAPSE = 0.25
 FALLBACK_PRIOR_DEFICIT = 0.35
 
+SUB_BAYES_ALPHA = 2.0
+SUB_FALLBACK_UNSOLVED = 0.25
+SUB_FALLBACK_ERROR = 0.30
+
 RATING_BAND_CASE_SQL = """
     CASE
         WHEN p.rating IS NULL THEN 'unrated'
-        WHEN p.rating < 1400 THEN 'lt_1400'
+        WHEN p.rating < 1200 THEN 'lt_1200'
+        WHEN p.rating < 1400 THEN '1200_1399'
         WHEN p.rating < 1600 THEN '1400_1599'
         WHEN p.rating < 1800 THEN '1600_1799'
         WHEN p.rating < 2000 THEN '1800_1999'
         ELSE 'gte_2000'
     END
 """
+
+
+def _dominant_verdict(wa_cnt: int, tle_cnt: int, re_cnt: int, mle_cnt: int) -> str | None:
+    weighted = [
+        ("WA", 1.0 * wa_cnt),
+        ("TLE", 1.2 * tle_cnt),
+        ("RE", 1.1 * re_cnt),
+        ("MLE", 1.2 * mle_cnt),
+    ]
+    best_label, best_val = max(weighted, key=lambda pair: pair[1])
+    return best_label if best_val > 0 else None
+
+
+@app.get("/analytics/submission-heatmap", response_model=SubmissionHeatmapResponse)
+def get_submission_heatmap(
+    handle: str | None = Query(default=None),
+    contest_only: int = Query(default=0, ge=0, le=1),
+    window_days: int | None = Query(default=None, ge=1, le=365),
+    mode: HeatmapMode = Query(default="submissions"),
+) -> SubmissionHeatmapResponse:
+    cutoff_iso: str | None = None
+    if window_days is not None:
+        cutoff_iso = _format_iso_utc(_utc_now() - timedelta(days=window_days))
+
+    clean_handle = handle.strip() if handle and handle.strip() else None
+
+    conn = get_connection()
+    try:
+        cte_sql = f"""
+            WITH scoped_subs AS (
+                SELECT
+                    s.submission_id,
+                    s.problem_id,
+                    s.verdict,
+                    s.submitted_at
+                FROM cf_submissions s
+                WHERE (? IS NULL OR LOWER(s.handle) = LOWER(?))
+                  AND (? IS NULL OR s.submitted_at >= ?)
+                  AND (
+                      ? = 0
+                      OR s.participant_type IN ('CONTESTANT', 'OUT_OF_COMPETITION', 'VIRTUAL')
+                  )
+                  AND s.verdict IN (
+                      'OK',
+                      'WRONG_ANSWER',
+                      'CHALLENGED',
+                      'TIME_LIMIT_EXCEEDED',
+                      'IDLENESS_LIMIT_EXCEEDED',
+                      'RUNTIME_ERROR',
+                      'MEMORY_LIMIT_EXCEEDED'
+                  )
+            ),
+            problem_first_ac AS (
+                SELECT
+                    problem_id,
+                    MIN(CASE WHEN verdict = 'OK' THEN submission_id END) AS first_ac_sub_id
+                FROM scoped_subs
+                GROUP BY problem_id
+            ),
+            pre_ac_subs AS (
+                SELECT
+                    s.problem_id,
+                    s.verdict,
+                    CASE WHEN f.first_ac_sub_id IS NOT NULL THEN 1 ELSE 0 END AS is_solved
+                FROM scoped_subs s
+                JOIN problem_first_ac f ON f.problem_id = s.problem_id
+                WHERE f.first_ac_sub_id IS NULL
+                   OR s.submission_id <= f.first_ac_sub_id
+            ),
+            problem_stats AS (
+                SELECT
+                    problem_id,
+                    MAX(is_solved) AS is_solved,
+                    SUM(CASE WHEN verdict IN ('WRONG_ANSWER', 'CHALLENGED') THEN 1 ELSE 0 END) AS wa_cnt,
+                    SUM(CASE WHEN verdict IN ('TIME_LIMIT_EXCEEDED', 'IDLENESS_LIMIT_EXCEEDED') THEN 1 ELSE 0 END) AS tle_cnt,
+                    SUM(CASE WHEN verdict = 'RUNTIME_ERROR' THEN 1 ELSE 0 END) AS re_cnt,
+                    SUM(CASE WHEN verdict = 'MEMORY_LIMIT_EXCEEDED' THEN 1 ELSE 0 END) AS mle_cnt
+                FROM pre_ac_subs
+                GROUP BY problem_id
+            ),
+            problem_scored AS (
+                SELECT
+                    ps.*,
+                    MIN(
+                        1.0,
+                        (1.0 * ps.wa_cnt + 1.2 * ps.tle_cnt + 1.1 * ps.re_cnt + 1.2 * ps.mle_cnt) / 5.0
+                    ) AS err_score,
+                    {RATING_BAND_CASE_SQL} AS rating_band
+                FROM problem_stats ps
+                JOIN problems p ON p.id = ps.problem_id
+            ),
+            global_prior AS (
+                SELECT
+                    COUNT(DISTINCT problem_id) AS total_attempted_unique,
+                    COALESCE(SUM(is_solved), 0) AS total_solved_unique,
+                    COALESCE(AVG(1.0 - is_solved), ?) AS u0,
+                    COALESCE(AVG(err_score), ?) AS e0
+                FROM problem_scored
+            ),
+            cell_stats AS (
+                SELECT
+                    pt.tag,
+                    p.rating_band,
+                    COUNT(DISTINCT p.problem_id) AS attempted,
+                    SUM(p.is_solved) AS solved,
+                    SUM(1 - p.is_solved) AS unsolved,
+                    SUM(p.wa_cnt) AS wa_cnt,
+                    SUM(p.tle_cnt) AS tle_cnt,
+                    SUM(p.re_cnt) AS re_cnt,
+                    SUM(p.mle_cnt) AS mle_cnt,
+                    SUM(p.err_score) AS sum_err
+                FROM problem_scored p
+                JOIN problem_tags pt ON pt.problem_id = p.problem_id
+                GROUP BY pt.tag, p.rating_band
+            )
+            SELECT
+                c.tag,
+                c.rating_band,
+                c.solved,
+                c.attempted,
+                c.unsolved,
+                c.wa_cnt,
+                c.tle_cnt,
+                c.re_cnt,
+                c.mle_cnt,
+                ROUND(100.0 * c.solved / c.attempted, 1) AS solve_rate_pct,
+                ROUND((c.unsolved + ? * g.u0) / (c.attempted + ?), 4) AS smoothed_unsolved,
+                ROUND((c.sum_err + ? * g.e0) / (c.attempted + ?), 4) AS smoothed_error,
+                ROUND(
+                    100.0 * (
+                        0.55 * ((c.unsolved + ? * g.u0) / (c.attempted + ?))
+                        + 0.45 * ((c.sum_err + ? * g.e0) / (c.attempted + ?))
+                    ),
+                    1
+                ) AS weakness_score,
+                CASE
+                    WHEN c.attempted < 3 THEN 'low'
+                    WHEN c.attempted < 8 THEN 'medium'
+                    ELSE 'high'
+                END AS confidence,
+                g.u0 AS prior_u0,
+                g.e0 AS prior_e0,
+                g.total_attempted_unique,
+                g.total_solved_unique
+            FROM cell_stats c
+            CROSS JOIN global_prior g
+            ORDER BY c.tag, c.rating_band
+        """
+        params = (
+            clean_handle,
+            clean_handle,
+            cutoff_iso,
+            cutoff_iso,
+            contest_only,
+            SUB_FALLBACK_UNSOLVED,
+            SUB_FALLBACK_ERROR,
+            SUB_BAYES_ALPHA,
+            SUB_BAYES_ALPHA,
+            SUB_BAYES_ALPHA,
+            SUB_BAYES_ALPHA,
+            SUB_BAYES_ALPHA,
+            SUB_BAYES_ALPHA,
+            SUB_BAYES_ALPHA,
+            SUB_BAYES_ALPHA,
+        )
+        rows = conn.execute(cte_sql, params).fetchall()
+
+        # Optional hybrid blend (70% W_sub + 30% CP-SM2 review weakness) when mode == "hybrid"
+        review_scores_map: dict[tuple[str, str], float] = {}
+        if mode == "hybrid":
+            review_heatmap = get_weakness_heatmap(window_days=window_days)
+            for r_cell in review_heatmap.cells:
+                if r_cell.review_count > 0:
+                    review_scores_map[(r_cell.tag, r_cell.rating_band)] = r_cell.weakness_score
+
+        if rows:
+            prior_u0 = float(rows[0]["prior_u0"])
+            prior_e0 = float(rows[0]["prior_e0"])
+            total_attempted_unique = int(rows[0]["total_attempted_unique"])
+            total_solved_unique = int(rows[0]["total_solved_unique"])
+        else:
+            prior_u0 = SUB_FALLBACK_UNSOLVED
+            prior_e0 = SUB_FALLBACK_ERROR
+            total_attempted_unique = 0
+            total_solved_unique = 0
+
+        cells: list[SubmissionHeatmapCell] = []
+        tag_rank: dict[str, tuple[float, int]] = {}
+
+        for row in rows:
+            tag = str(row["tag"])
+            band = str(row["rating_band"])
+            wa_cnt = int(row["wa_cnt"])
+            tle_cnt = int(row["tle_cnt"])
+            re_cnt = int(row["re_cnt"])
+            mle_cnt = int(row["mle_cnt"])
+            sub_score = float(row["weakness_score"])
+
+            if mode == "hybrid" and (tag, band) in review_scores_map:
+                effective_score = round(0.70 * sub_score + 0.30 * review_scores_map[(tag, band)], 1)
+            else:
+                effective_score = sub_score
+
+            attempted = int(row["attempted"])
+            cells.append(
+                SubmissionHeatmapCell(
+                    tag=tag,
+                    rating_band=band,  # type: ignore[arg-type]
+                    solved=int(row["solved"]),
+                    attempted=attempted,
+                    unsolved=int(row["unsolved"]),
+                    wa_cnt=wa_cnt,
+                    tle_cnt=tle_cnt,
+                    re_cnt=re_cnt,
+                    mle_cnt=mle_cnt,
+                    solve_rate_pct=float(row["solve_rate_pct"]),
+                    smoothed_unsolved=float(row["smoothed_unsolved"]),
+                    smoothed_error=float(row["smoothed_error"]),
+                    weakness_score=effective_score,
+                    submission_weakness_score=sub_score,
+                    dominant_verdict=_dominant_verdict(wa_cnt, tle_cnt, re_cnt, mle_cnt),  # type: ignore[arg-type]
+                    confidence=str(row["confidence"]),  # type: ignore[arg-type]
+                )
+            )
+            prev_max, prev_att = tag_rank.get(tag, (0.0, 0))
+            tag_rank[tag] = (max(prev_max, effective_score), prev_att + attempted)
+
+        sorted_tags = sorted(
+            tag_rank.keys(),
+            key=lambda t: (-tag_rank[t][0], -tag_rank[t][1], t),
+        )
+
+        return SubmissionHeatmapResponse(
+            handle=clean_handle,
+            contest_only=contest_only,
+            window_days=window_days,
+            mode=mode,
+            alpha=SUB_BAYES_ALPHA,
+            prior_unsolved_rate=round(prior_u0, 4),
+            prior_error_score=round(prior_e0, 4),
+            total_attempted_unique=total_attempted_unique,
+            total_solved_unique=total_solved_unique,
+            rating_bands=RATING_BAND_ORDER,
+            tags=sorted_tags,
+            cells=cells,
+        )
+    finally:
+        conn.close()
+
+
+@app.get("/analytics/submission-heatmap/cell", response_model=SubmissionHeatmapCellDetailResponse)
+def get_submission_heatmap_cell(
+    tag: str = Query(..., min_length=1),
+    rating_band: RatingBand = Query(...),
+    handle: str | None = Query(default=None),
+    contest_only: int = Query(default=0, ge=0, le=1),
+    window_days: int | None = Query(default=None, ge=1, le=365),
+) -> SubmissionHeatmapCellDetailResponse:
+    cutoff_iso: str | None = None
+    if window_days is not None:
+        cutoff_iso = _format_iso_utc(_utc_now() - timedelta(days=window_days))
+    clean_handle = handle.strip() if handle and handle.strip() else None
+
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            f"""
+            WITH scoped_subs AS (
+                SELECT
+                    s.submission_id,
+                    s.problem_id,
+                    s.verdict
+                FROM cf_submissions s
+                WHERE (? IS NULL OR LOWER(s.handle) = LOWER(?))
+                  AND (? IS NULL OR s.submitted_at >= ?)
+                  AND (
+                      ? = 0
+                      OR s.participant_type IN ('CONTESTANT', 'OUT_OF_COMPETITION', 'VIRTUAL')
+                  )
+                  AND s.verdict IN (
+                      'OK',
+                      'WRONG_ANSWER',
+                      'CHALLENGED',
+                      'TIME_LIMIT_EXCEEDED',
+                      'IDLENESS_LIMIT_EXCEEDED',
+                      'RUNTIME_ERROR',
+                      'MEMORY_LIMIT_EXCEEDED'
+                  )
+            ),
+            problem_first_ac AS (
+                SELECT
+                    problem_id,
+                    MIN(CASE WHEN verdict = 'OK' THEN submission_id END) AS first_ac_sub_id
+                FROM scoped_subs
+                GROUP BY problem_id
+            ),
+            pre_ac_subs AS (
+                SELECT
+                    s.problem_id,
+                    s.verdict,
+                    CASE WHEN f.first_ac_sub_id IS NOT NULL THEN 1 ELSE 0 END AS is_solved
+                FROM scoped_subs s
+                JOIN problem_first_ac f ON f.problem_id = s.problem_id
+                WHERE f.first_ac_sub_id IS NULL
+                   OR s.submission_id <= f.first_ac_sub_id
+            ),
+            problem_stats AS (
+                SELECT
+                    problem_id,
+                    MAX(is_solved) AS is_solved,
+                    SUM(CASE WHEN verdict IN ('WRONG_ANSWER', 'CHALLENGED') THEN 1 ELSE 0 END) AS wa_cnt,
+                    SUM(CASE WHEN verdict IN ('TIME_LIMIT_EXCEEDED', 'IDLENESS_LIMIT_EXCEEDED') THEN 1 ELSE 0 END) AS tle_cnt,
+                    SUM(CASE WHEN verdict = 'RUNTIME_ERROR' THEN 1 ELSE 0 END) AS re_cnt,
+                    SUM(CASE WHEN verdict = 'MEMORY_LIMIT_EXCEEDED' THEN 1 ELSE 0 END) AS mle_cnt
+                FROM pre_ac_subs
+                GROUP BY problem_id
+            )
+            SELECT
+                p.id AS problem_id,
+                p.platform,
+                p.external_id,
+                p.contest_id,
+                p.problem_index,
+                p.name,
+                p.rating,
+                p.url,
+                ps.is_solved,
+                ps.wa_cnt,
+                ps.tle_cnt,
+                ps.re_cnt,
+                ps.mle_cnt,
+                u.id AS upsolve_item_id,
+                u.status AS status
+            FROM problem_stats ps
+            JOIN problems p ON p.id = ps.problem_id
+            JOIN problem_tags pt ON pt.problem_id = p.id
+            LEFT JOIN upsolve_items u ON u.problem_id = p.id
+            WHERE LOWER(pt.tag) = LOWER(?)
+              AND ({RATING_BAND_CASE_SQL}) = ?
+            ORDER BY ps.is_solved ASC, (ps.wa_cnt + ps.tle_cnt + ps.re_cnt + ps.mle_cnt) DESC, p.rating DESC
+            """,
+            (
+                clean_handle,
+                clean_handle,
+                cutoff_iso,
+                cutoff_iso,
+                contest_only,
+                tag.strip(),
+                rating_band,
+            ),
+        ).fetchall()
+
+        solved = 0
+        wa_total = 0
+        tle_total = 0
+        re_total = 0
+        mle_total = 0
+        problems: list[SubmissionHeatmapProblem] = []
+
+        for row in rows:
+            is_solved = bool(row["is_solved"])
+            wa_c = int(row["wa_cnt"])
+            tle_c = int(row["tle_cnt"])
+            re_c = int(row["re_cnt"])
+            mle_c = int(row["mle_cnt"])
+            if is_solved:
+                solved += 1
+            wa_total += wa_c
+            tle_total += tle_c
+            re_total += re_c
+            mle_total += mle_c
+            problems.append(
+                SubmissionHeatmapProblem(
+                    problem_id=int(row["problem_id"]),
+                    code=_format_problem_code(
+                        row["platform"],
+                        row["contest_id"],
+                        row["problem_index"],
+                        row["external_id"],
+                    ),
+                    name=str(row["name"]),
+                    rating=row["rating"],
+                    url=str(row["url"]),
+                    is_solved=is_solved,
+                    wa_cnt=wa_c,
+                    tle_cnt=tle_c,
+                    re_cnt=re_c,
+                    mle_cnt=mle_c,
+                    in_upsolve=row["upsolve_item_id"] is not None,
+                    upsolve_item_id=row["upsolve_item_id"],
+                    status=row["status"],
+                )
+            )
+
+        attempted = len(problems)
+        return SubmissionHeatmapCellDetailResponse(
+            tag=tag.strip(),
+            rating_band=rating_band,
+            contest_only=contest_only,
+            window_days=window_days,
+            solved=solved,
+            attempted=attempted,
+            unsolved=attempted - solved,
+            wa_cnt=wa_total,
+            tle_cnt=tle_total,
+            re_cnt=re_total,
+            mle_cnt=mle_total,
+            problems=problems,
+        )
+    finally:
+        conn.close()
 
 
 def _confidence_for_reviews(review_count: int) -> str:

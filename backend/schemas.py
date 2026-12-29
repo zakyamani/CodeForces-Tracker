@@ -243,7 +243,8 @@ class AnalyticsSummaryResponse(BaseModel):
 
 
 RatingBand = Literal[
-    "lt_1400",
+    "lt_1200",
+    "1200_1399",
     "1400_1599",
     "1600_1799",
     "1800_1999",
@@ -251,6 +252,8 @@ RatingBand = Literal[
     "unrated",
 ]
 ConfidenceLevel = Literal["none", "low", "medium", "high"]
+DominantVerdict = Literal["WA", "TLE", "RE", "MLE"]
+HeatmapMode = Literal["submissions", "hybrid"]
 
 
 class HeatmapCell(BaseModel):
@@ -283,6 +286,71 @@ class HeatmapCellDetailResponse(BaseModel):
     window_days: int | None
     root_cause_counts: list[RootCauseStat]
     items: list[UpsolveItemResponse]
+
+
+class SubmissionHeatmapCell(BaseModel):
+    tag: str
+    rating_band: RatingBand
+    solved: int
+    attempted: int
+    unsolved: int
+    wa_cnt: int
+    tle_cnt: int
+    re_cnt: int
+    mle_cnt: int
+    solve_rate_pct: float
+    smoothed_unsolved: float
+    smoothed_error: float
+    weakness_score: float
+    submission_weakness_score: float
+    dominant_verdict: DominantVerdict | None
+    confidence: Literal["low", "medium", "high"]
+
+
+class SubmissionHeatmapResponse(BaseModel):
+    handle: str | None
+    contest_only: int
+    window_days: int | None
+    mode: HeatmapMode
+    alpha: float
+    prior_unsolved_rate: float
+    prior_error_score: float
+    total_attempted_unique: int
+    total_solved_unique: int
+    rating_bands: list[RatingBand]
+    tags: list[str]
+    cells: list[SubmissionHeatmapCell]
+
+
+class SubmissionHeatmapProblem(BaseModel):
+    problem_id: int
+    code: str
+    name: str
+    rating: int | None
+    url: str
+    is_solved: bool
+    wa_cnt: int
+    tle_cnt: int
+    re_cnt: int
+    mle_cnt: int
+    in_upsolve: bool
+    upsolve_item_id: int | None
+    status: ItemStatus | None
+
+
+class SubmissionHeatmapCellDetailResponse(BaseModel):
+    tag: str
+    rating_band: RatingBand
+    contest_only: int
+    window_days: int | None
+    solved: int
+    attempted: int
+    unsolved: int
+    wa_cnt: int
+    tle_cnt: int
+    re_cnt: int
+    mle_cnt: int
+    problems: list[SubmissionHeatmapProblem]
 
 
 class CompanionStatusResponse(BaseModel):
