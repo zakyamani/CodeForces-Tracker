@@ -7,6 +7,7 @@ import {
   type RecommendationListResponse,
   type SyncState,
 } from "../types";
+import { UpcomingContestsPanel } from "./UpcomingContestsPanel";
 
 interface TodayTabProps {
   syncState: SyncState | null;
@@ -405,6 +406,9 @@ export function TodayTab({
           </div>
         </div>
       </div>
+
+      {/* Upcoming Codeforces Contests + Google Calendar */}
+      <UpcomingContestsPanel />
     </section>
   );
 }

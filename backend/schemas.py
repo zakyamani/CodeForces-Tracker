@@ -562,3 +562,23 @@ class SyncResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     database: Literal["ok"]
+
+
+class UpcomingContestResponse(BaseModel):
+    id: int
+    name: str
+    contest_type: str
+    phase: Literal["BEFORE", "CODING"]
+    duration_seconds: int
+    start_time_seconds: int
+    start_time_iso: str
+    end_time_iso: str
+    relative_time_seconds: int | None = None
+    url: str
+    google_calendar_url: str
+
+
+class UpcomingContestsResponse(BaseModel):
+    contests: list[UpcomingContestResponse]
+    cached: bool
+    fetched_at: str

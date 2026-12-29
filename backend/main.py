@@ -11,7 +11,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
 from .catalog import compute_diagnostics, sync_catalog
-from .cf_sync import CodeforcesClient, SyncError, backfill_submission_diagnostics, sync_handle
+from .cf_sync import (
+    CodeforcesClient,
+    SyncError,
+    backfill_submission_diagnostics,
+    get_upcoming_contests,
+    sync_handle,
+)
 from .companion import CompanionEventHub, CompanionListenerManager
 from .db import get_connection, init_db
 from .recommender import (
@@ -62,6 +68,7 @@ from .schemas import (
     SyncStateResponse,
     TrainingSessionResponse,
     UndoReviewResponse,
+    UpcomingContestsResponse,
     UpdateHintRequest,
     UpdateItemRequest,
     UpdateNoteRequest,
@@ -2261,6 +2268,19 @@ def delete_note(note_id: int) -> None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
     finally:
         conn.close()
+
+
+@app.get("/contests/upcoming", response_model=UpcomingContestsResponse)
+def list_upcoming_contests(
+    force: bool = Query(default=False),
+    limit: int = Query(default=10, ge=1, le=50),
+    cf_client: CodeforcesClient = Depends(get_cf_client),
+) -> UpcomingContestsResponse:
+    try:
+        result = get_upcoming_contests(cf_client=cf_client, force=force, limit=limit)
+    except SyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return UpcomingContestsResponse(**result)
 
 
 @app.get("/integrations/companion/status", response_model=CompanionStatusResponse)

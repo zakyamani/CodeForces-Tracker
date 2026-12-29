@@ -5,8 +5,9 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import urlencode
 
 import httpx
 
@@ -134,6 +135,129 @@ class CodeforcesClient:
     def fetch_problemset_problems(self) -> dict[str, Any]:
         result = self._request("problemset.problems", {"lang": "en"})
         return result if isinstance(result, dict) else {"problems": [], "problemStatistics": []}
+
+    def fetch_contest_list(self, gym: bool = False) -> list[dict[str, Any]]:
+        result = self._request(
+            "contest.list",
+            {"gym": "true" if gym else "false", "lang": "en"},
+        )
+        return result if isinstance(result, list) else []
+
+
+_UPCOMING_CONTESTS_TTL_SECONDS = 600.0
+_upcoming_contests_cache: dict[str, Any] = {
+    "fetched_at_mono": None,
+    "fetched_at_iso": None,
+    "contests": [],
+}
+
+
+def clear_upcoming_contests_cache() -> None:
+    _upcoming_contests_cache["fetched_at_mono"] = None
+    _upcoming_contests_cache["fetched_at_iso"] = None
+    _upcoming_contests_cache["contests"] = []
+
+
+def build_google_calendar_url(
+    *,
+    title: str,
+    start_dt: datetime,
+    end_dt: datetime,
+    contest_url: str,
+    contest_type: str,
+) -> str:
+    fmt = "%Y%m%dT%H%M%SZ"
+    dates = f"{start_dt.astimezone(timezone.utc).strftime(fmt)}/{end_dt.astimezone(timezone.utc).strftime(fmt)}"
+    details = f"Codeforces {contest_type} Contest\nContest link: {contest_url}"
+    query = urlencode(
+        {
+            "action": "TEMPLATE",
+            "text": title,
+            "dates": dates,
+            "details": details,
+            "location": contest_url,
+        }
+    )
+    return f"https://calendar.google.com/calendar/render?{query}"
+
+
+def get_upcoming_contests(
+    cf_client: CodeforcesClient | None = None,
+    *,
+    force: bool = False,
+    limit: int = 10,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    now_mono = time.monotonic()
+    cached_mono = _upcoming_contests_cache["fetched_at_mono"]
+    if (
+        not force
+        and cached_mono is not None
+        and (now_mono - cached_mono) < _UPCOMING_CONTESTS_TTL_SECONDS
+    ):
+        return {
+            "contests": list(_upcoming_contests_cache["contests"][:limit]),
+            "cached": True,
+            "fetched_at": _upcoming_contests_cache["fetched_at_iso"],
+        }
+
+    client = cf_client or CodeforcesClient()
+    raw_contests = client.fetch_contest_list(gym=False)
+    current_time = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    fetched_at_iso = _iso_utc(current_time)
+
+    upcoming: list[dict[str, Any]] = []
+    for raw in raw_contests:
+        phase = str(raw.get("phase") or "")
+        if phase not in ("BEFORE", "CODING"):
+            continue
+        contest_id = raw.get("id")
+        start_ts = raw.get("startTimeSeconds")
+        duration_sec = raw.get("durationSeconds")
+        if not isinstance(contest_id, int) or not isinstance(start_ts, int) or not isinstance(duration_sec, int):
+            continue
+
+        name = str(raw.get("name") or f"Codeforces Contest #{contest_id}").strip()
+        contest_type = str(raw.get("type") or "CF")
+        start_dt = datetime.fromtimestamp(start_ts, tz=timezone.utc)
+        end_dt = start_dt + timedelta(seconds=duration_sec)
+        contest_url = f"https://codeforces.com/contests/{contest_id}"
+        rel_sec = raw.get("relativeTimeSeconds")
+        rel_val = int(rel_sec) if isinstance(rel_sec, int) else int((current_time - start_dt).total_seconds())
+
+        upcoming.append(
+            {
+                "id": contest_id,
+                "name": name,
+                "contest_type": contest_type,
+                "phase": phase,
+                "duration_seconds": duration_sec,
+                "start_time_seconds": start_ts,
+                "start_time_iso": _iso_utc(start_dt),
+                "end_time_iso": _iso_utc(end_dt),
+                "relative_time_seconds": rel_val,
+                "url": contest_url,
+                "google_calendar_url": build_google_calendar_url(
+                    title=name,
+                    start_dt=start_dt,
+                    end_dt=end_dt,
+                    contest_url=contest_url,
+                    contest_type=contest_type,
+                ),
+            }
+        )
+
+    upcoming.sort(key=lambda c: (0 if c["phase"] == "CODING" else 1, c["start_time_seconds"], c["id"]))
+
+    _upcoming_contests_cache["fetched_at_mono"] = now_mono
+    _upcoming_contests_cache["fetched_at_iso"] = fetched_at_iso
+    _upcoming_contests_cache["contests"] = upcoming
+
+    return {
+        "contests": list(upcoming[:limit]),
+        "cached": False,
+        "fetched_at": fetched_at_iso,
+    }
 
 
 def sync_handle(

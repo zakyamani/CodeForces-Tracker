@@ -557,3 +557,23 @@ export const QUALITY_OPTIONS: { score: number; short: string; detail: string }[]
   { score: 4, short: "4", detail: "Solved smoothly without hints with minor hesitation or debugging." },
   { score: 5, short: "5", detail: "Clean recall without hints, including complexity and pitfalls." },
 ];
+
+export interface UpcomingContest {
+  id: number;
+  name: string;
+  contest_type: string;
+  phase: "BEFORE" | "CODING";
+  duration_seconds: number;
+  start_time_seconds: number;
+  start_time_iso: string;
+  end_time_iso: string;
+  relative_time_seconds: number | null;
+  url: string;
+  google_calendar_url: string;
+}
+
+export interface UpcomingContestsResponse {
+  contests: UpcomingContest[];
+  cached: boolean;
+  fetched_at: string;
+}

@@ -30,6 +30,7 @@ import type {
   SyncState,
   TrainingSession,
   UndoReviewResponse,
+  UpcomingContestsResponse,
   UpsolveItem,
   WeaknessHeatmapResponse,
   HeatmapCellDetailResponse,
@@ -64,6 +65,21 @@ async function parseErrorMessage(response: Response): Promise<string> {
     // Fallback to HTTP status text when response body is not JSON.
   }
   return `Request failed (${response.status}).`;
+}
+
+export async function fetchUpcomingContests(
+  force = false,
+  limit = 10
+): Promise<UpcomingContestsResponse> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (force) {
+    params.set("force", "true");
+  }
+  const response = await fetch(`${API_BASE}/contests/upcoming?${params.toString()}`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<UpcomingContestsResponse>;
 }
 
 export async function fetchCompanionStatus(): Promise<CompanionStatus> {
