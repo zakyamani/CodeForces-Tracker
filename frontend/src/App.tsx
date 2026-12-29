@@ -16,6 +16,7 @@ import { DailyQueue } from "./components/DailyQueue";
 import { DiagnosticsPanels } from "./components/DiagnosticsPanels";
 import { FilterBar } from "./components/FilterBar";
 import { MiniMashupPanel } from "./components/MiniMashupPanel";
+import { NotesLogTab } from "./components/NotesLogTab";
 import { ProblemList } from "./components/ProblemList";
 import { QuickAddForm } from "./components/QuickAddForm";
 import { RecommendTab } from "./components/RecommendTab";
@@ -46,7 +47,7 @@ interface CompanionBatchToast {
 }
 
 type ConnectionState = "checking" | "connected" | "offline";
-type ActiveTab = "today" | "diagnose" | "recommend" | "queue" | "items";
+type ActiveTab = "today" | "diagnose" | "recommend" | "queue" | "items" | "notes";
 
 export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("today");
@@ -450,6 +451,19 @@ export function App() {
               {summary ? summary.total_items : items.length}
             </span>
           </button>
+
+          <button
+            type="button"
+            aria-current={activeTab === "notes" ? "page" : undefined}
+            onClick={() => setActiveTab("notes")}
+            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
+              activeTab === "notes"
+                ? "border-accent bg-accent-soft text-accent-hover"
+                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+            }`}
+          >
+            <span>Notes &amp; Log</span>
+          </button>
         </nav>
 
         {activeTab === "today" ? (
@@ -508,6 +522,8 @@ export function App() {
             />
             <DiagnosticsPanels onCatalogSynced={refreshAllData} />
           </>
+        ) : activeTab === "notes" ? (
+          <NotesLogTab />
         ) : (
           <>
             <AnalyticsSummary

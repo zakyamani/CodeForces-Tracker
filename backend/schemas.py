@@ -486,6 +486,46 @@ class TrainingSessionResponse(BaseModel):
     reflection: str
 
 
+NoteCategory = Literal["pattern", "lemma", "pitfall", "template"]
+
+
+class CreateNoteRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=160)
+    tag: str = Field(..., min_length=1, max_length=64)
+    category: NoteCategory
+    content_md: str = Field(..., min_length=1, max_length=10000)
+
+    @field_validator("title", "tag", "content_md", mode="before")
+    @classmethod
+    def strip_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class UpdateNoteRequest(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    tag: str | None = Field(default=None, min_length=1, max_length=64)
+    category: NoteCategory | None = None
+    content_md: str | None = Field(default=None, min_length=1, max_length=10000)
+
+    @field_validator("title", "tag", "content_md", mode="before")
+    @classmethod
+    def strip_optional_text(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class ConceptNoteResponse(BaseModel):
+    id: int
+    title: str
+    tag: str
+    category: NoteCategory
+    content_md: str
+    updated_at: str
+
+
 class SyncRequest(BaseModel):
     handle: str = Field(..., min_length=1, max_length=64)
 

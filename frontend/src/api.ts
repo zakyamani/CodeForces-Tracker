@@ -2,6 +2,7 @@ import type {
   AnalyticsSummary,
   CatalogSyncResult,
   CompanionStatus,
+  ConceptNote,
   CreateItemPayload,
   DailyQueue,
   DiagnosticsResponse,
@@ -11,6 +12,7 @@ import type {
   IntervalPreviewResponse,
   ItemFilters,
   ItemStatus,
+  NoteCategory,
   ProblemHint,
   RatingBand,
   RecommendationAction,
@@ -487,4 +489,67 @@ export async function checkSessionAc(sessionId: number): Promise<TrainingSession
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
   return response.json() as Promise<TrainingSession>;
+}
+
+export async function fetchNotes(filters?: {
+  q?: string;
+  tag?: string;
+  category?: NoteCategory | "";
+}): Promise<ConceptNote[]> {
+  const qs = new URLSearchParams();
+  if (filters?.q?.trim()) qs.set("q", filters.q.trim());
+  if (filters?.tag?.trim()) qs.set("tag", filters.tag.trim());
+  if (filters?.category) qs.set("category", filters.category);
+  const query = qs.toString();
+  const response = await fetch(query ? `${API_BASE}/notes?${query}` : `${API_BASE}/notes`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<ConceptNote[]>;
+}
+
+export async function createNote(payload: {
+  title: string;
+  tag: string;
+  category: NoteCategory;
+  content_md: string;
+}): Promise<ConceptNote> {
+  const response = await fetch(`${API_BASE}/notes`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<ConceptNote>;
+}
+
+export async function updateNote(
+  noteId: number,
+  payload: {
+    title?: string;
+    tag?: string;
+    category?: NoteCategory;
+    content_md?: string;
+  }
+): Promise<ConceptNote> {
+  const response = await fetch(`${API_BASE}/notes/${noteId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<ConceptNote>;
+}
+
+export async function deleteNote(noteId: number): Promise<void> {
+  const response = await fetch(`${API_BASE}/notes/${noteId}`, {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
 }

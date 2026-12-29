@@ -169,6 +169,15 @@ CREATE TABLE IF NOT EXISTS training_sessions (
     reflection      TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS concept_notes (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    title           TEXT NOT NULL,
+    tag             TEXT NOT NULL,
+    category        TEXT NOT NULL CHECK (category IN ('pattern', 'lemma', 'pitfall', 'template')),
+    content_md      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_upsolve_due ON upsolve_items(status, next_due_at);
 CREATE INDEX IF NOT EXISTS idx_problem_tags_tag ON problem_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_subs_problem_verdict ON cf_submissions(problem_id, verdict, submitted_at DESC);

@@ -23,8 +23,10 @@ from .schemas import (
     AnalyticsSummaryResponse,
     CatalogSyncResponse,
     CompanionStatusResponse,
+    ConceptNoteResponse,
     CreateHintRequest,
     CreateItemRequest,
+    CreateNoteRequest,
     CreateReviewRequest,
     CreateSessionRequest,
     DailyQueueResponse,
@@ -38,6 +40,7 @@ from .schemas import (
     IntervalPreviewResponse,
     ItemSource,
     ItemStatus,
+    NoteCategory,
     QueueItemResponse,
     RatingBand,
     RecommendationActionRequest,
@@ -61,6 +64,7 @@ from .schemas import (
     UndoReviewResponse,
     UpdateHintRequest,
     UpdateItemRequest,
+    UpdateNoteRequest,
     UpdateSessionRequest,
     UpdateSettingsRequest,
     UpdateStatusRequest,
@@ -2112,6 +2116,135 @@ def sync_codeforces(
         )
     except SyncError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@app.get("/notes", response_model=list[ConceptNoteResponse])
+def list_notes(
+    q: str | None = Query(default=None),
+    tag: str | None = Query(default=None),
+    category: NoteCategory | None = Query(default=None),
+) -> list[ConceptNoteResponse]:
+    conditions: list[str] = []
+    params: list[object] = []
+
+    if q is not None and q.strip():
+        like = f"%{q.strip()}%"
+        conditions.append(
+            "(LOWER(title) LIKE LOWER(?) OR LOWER(content_md) LIKE LOWER(?) OR LOWER(tag) LIKE LOWER(?))"
+        )
+        params.extend([like, like, like])
+    if tag is not None and tag.strip():
+        conditions.append("LOWER(tag) = LOWER(?)")
+        params.append(tag.strip())
+    if category is not None:
+        conditions.append("category = ?")
+        params.append(category)
+
+    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            f"""
+            SELECT id, title, tag, category, content_md, updated_at
+            FROM concept_notes
+            {where_clause}
+            ORDER BY updated_at DESC, id DESC
+            """,
+            params,
+        ).fetchall()
+        return [
+            ConceptNoteResponse(
+                id=int(r["id"]),
+                title=str(r["title"]),
+                tag=str(r["tag"]),
+                category=r["category"],
+                content_md=str(r["content_md"]),
+                updated_at=str(r["updated_at"]),
+            )
+            for r in rows
+        ]
+    finally:
+        conn.close()
+
+
+@app.post("/notes", response_model=ConceptNoteResponse, status_code=status.HTTP_201_CREATED)
+def create_note(payload: CreateNoteRequest) -> ConceptNoteResponse:
+    now_iso = _utc_now_iso()
+    conn = get_connection()
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO concept_notes (title, tag, category, content_md, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (payload.title, payload.tag, payload.category, payload.content_md, now_iso),
+        )
+        note_id = int(cur.lastrowid)
+        conn.commit()
+        return ConceptNoteResponse(
+            id=note_id,
+            title=payload.title,
+            tag=payload.tag,
+            category=payload.category,
+            content_md=payload.content_md,
+            updated_at=now_iso,
+        )
+    finally:
+        conn.close()
+
+
+@app.put("/notes/{note_id}", response_model=ConceptNoteResponse)
+def update_note(note_id: int, payload: UpdateNoteRequest) -> ConceptNoteResponse:
+    now_iso = _utc_now_iso()
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT id, title, tag, category, content_md FROM concept_notes WHERE id = ?",
+            (note_id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
+
+        fields = payload.model_fields_set
+        new_title = payload.title if "title" in fields and payload.title is not None else row["title"]
+        new_tag = payload.tag if "tag" in fields and payload.tag is not None else row["tag"]
+        new_category = payload.category if "category" in fields and payload.category is not None else row["category"]
+        new_content = (
+            payload.content_md
+            if "content_md" in fields and payload.content_md is not None
+            else row["content_md"]
+        )
+        conn.execute(
+            """
+            UPDATE concept_notes
+            SET title = ?, tag = ?, category = ?, content_md = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_title, new_tag, new_category, new_content, now_iso, note_id),
+        )
+        conn.commit()
+        return ConceptNoteResponse(
+            id=note_id,
+            title=str(new_title),
+            tag=str(new_tag),
+            category=new_category,
+            content_md=str(new_content),
+            updated_at=now_iso,
+        )
+    finally:
+        conn.close()
+
+
+@app.delete("/notes/{note_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_note(note_id: int) -> None:
+    conn = get_connection()
+    try:
+        cur = conn.execute("DELETE FROM concept_notes WHERE id = ?", (note_id,))
+        conn.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Note not found.")
     finally:
         conn.close()
 

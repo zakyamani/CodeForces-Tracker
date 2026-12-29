@@ -492,6 +492,24 @@ export const SESSION_TYPE_LABELS: Record<SessionType, string> = {
   virtual_contest: "Virtual Contest",
 };
 
+export type NoteCategory = "pattern" | "lemma" | "pitfall" | "template";
+
+export interface ConceptNote {
+  id: number;
+  title: string;
+  tag: string;
+  category: NoteCategory;
+  content_md: string;
+  updated_at: string;
+}
+
+export const NOTE_CATEGORY_LABELS: Record<NoteCategory, string> = {
+  pattern: "Pattern",
+  lemma: "Lemma",
+  pitfall: "Pitfall",
+  template: "Template",
+};
+
 export const ROOT_CAUSE_OPTIONS: { value: RootCause; label: string }[] = [
   { value: "observation", label: "Observation" },
   { value: "edge_case", label: "Edge Case" },

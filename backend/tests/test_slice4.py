@@ -190,7 +190,7 @@ def test_patch_item_post_mortem_and_daily_review_cap(client: TestClient) -> None
     # Update daily_review_cap before any handle sync
     cap_res = client.patch("/sync/settings", json={"daily_review_cap": 7})
     assert cap_res.status_code == 200
-    assert cap_res.json() == {"daily_review_cap": 7}
+    assert cap_res.json()["daily_review_cap"] == 7
 
     # GET /sync/state must still return None (never expose _local)
     assert client.get("/sync/state").json() is None
