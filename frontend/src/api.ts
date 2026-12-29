@@ -1,8 +1,10 @@
 import type {
   AnalyticsSummary,
+  CatalogSyncResult,
   CompanionStatus,
   CreateItemPayload,
   DailyQueue,
+  DiagnosticsResponse,
   HealthStatus,
   HeatmapMode,
   HintType,
@@ -11,6 +13,9 @@ import type {
   ItemStatus,
   ProblemHint,
   RatingBand,
+  RecommendationAction,
+  RecommendationActionResponse,
+  RecommendationListResponse,
   ReviewMode,
   ReviewPayload,
   ReviewResult,
@@ -171,6 +176,28 @@ export async function fetchWeaknessHeatmapCell(
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
   return response.json() as Promise<HeatmapCellDetailResponse>;
+}
+
+export async function syncCatalog(force = false): Promise<CatalogSyncResult> {
+  const query = force ? "?force=true" : "";
+  const response = await fetch(`${API_BASE}/catalog/sync${query}`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<CatalogSyncResult>;
+}
+
+export async function fetchDiagnostics(
+  windowDays: number | null = null
+): Promise<DiagnosticsResponse> {
+  const query = windowDays !== null ? `?window_days=${windowDays}` : "";
+  const response = await fetch(`${API_BASE}/analytics/diagnostics${query}`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<DiagnosticsResponse>;
 }
 
 export async function createItem(payload: CreateItemPayload): Promise<UpsolveItem> {
@@ -339,7 +366,7 @@ export async function updateItem(
 
 export async function updateDailyReviewCap(
   dailyReviewCap: number
-): Promise<{ daily_review_cap: number }> {
+): Promise<{ daily_review_cap: number; target_rating: number | null }> {
   const response = await fetch(`${API_BASE}/sync/settings`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
@@ -348,5 +375,57 @@ export async function updateDailyReviewCap(
   if (!response.ok) {
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
-  return response.json() as Promise<{ daily_review_cap: number }>;
+  return response.json() as Promise<{ daily_review_cap: number; target_rating: number | null }>;
+}
+
+export async function updateTargetRating(
+  targetRating: number
+): Promise<{ daily_review_cap: number; target_rating: number | null }> {
+  const response = await fetch(`${API_BASE}/sync/settings`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ target_rating: targetRating }),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<{ daily_review_cap: number; target_rating: number | null }>;
+}
+
+export async function fetchRecommendations(): Promise<RecommendationListResponse> {
+  const response = await fetch(`${API_BASE}/recommendations`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<RecommendationListResponse>;
+}
+
+export async function generateRecommendations(): Promise<RecommendationListResponse> {
+  const response = await fetch(`${API_BASE}/recommendations/generate`, {
+    method: "POST",
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<RecommendationListResponse>;
+}
+
+export async function actOnRecommendation(
+  recId: number,
+  action: RecommendationAction,
+  options?: { skip_reason?: string; snooze_days?: number }
+): Promise<RecommendationActionResponse> {
+  const response = await fetch(`${API_BASE}/recommendations/${recId}/action`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action,
+      skip_reason: options?.skip_reason,
+      snooze_days: options?.snooze_days ?? 7,
+    }),
+  });
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<RecommendationActionResponse>;
 }

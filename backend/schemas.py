@@ -208,11 +208,13 @@ class UpdateItemRequest(BaseModel):
 
 
 class UpdateSettingsRequest(BaseModel):
-    daily_review_cap: int = Field(..., ge=1, le=20)
+    daily_review_cap: int | None = Field(default=None, ge=1, le=20)
+    target_rating: int | None = Field(default=None, ge=800, le=3500)
 
 
 class SettingsResponse(BaseModel):
     daily_review_cap: int
+    target_rating: int | None = 1600
 
 
 class RootCauseStat(BaseModel):
@@ -362,6 +364,90 @@ class CompanionStatusResponse(BaseModel):
     last_error: str | None
 
 
+class CatalogSyncResponse(BaseModel):
+    status: Literal["synced", "cached"]
+    problems_cached: int
+    tags_cached: int
+    enriched_problems: int
+    last_catalog_synced_at: str
+
+
+class PassedTestBucket(BaseModel):
+    bucket: Literal["test_1", "early_2_5", "mid_6_15", "late_16_plus"]
+    label: str
+    count: int
+
+
+class SolveSpeedBandStat(BaseModel):
+    rating_band: RatingBand
+    solve_count: int
+    median_minutes: float
+
+
+class CoverageGapItem(BaseModel):
+    tag: str
+    catalog_count: int
+    ac_count: int
+    target_count: int
+    tag_freq_weight: float
+    coverage_gap: float
+
+
+class DiagnosticsResponse(BaseModel):
+    rating_base: int
+    rating_max: int
+    catalog_count: int
+    last_catalog_synced_at: str | None
+    avg_attempts_before_ac: float | None
+    wa_with_test_count: int
+    passed_test_buckets: list[PassedTestBucket]
+    solve_speed_by_band: list[SolveSpeedBandStat]
+    coverage_gaps: list[CoverageGapItem]
+
+
+RecommendationMode = Literal["weakness_attack", "speed_drill", "stretch", "mashup"]
+RecommendationStatus = Literal["suggested", "accepted", "skipped", "snoozed", "completed"]
+RecommendationAction = Literal["accept", "skip", "snooze", "reroll"]
+
+
+class RecommendationItemResponse(BaseModel):
+    id: int
+    contest_id: int
+    problem_index: str
+    code: str
+    name: str
+    rating: int | None
+    solved_count: int
+    url: str
+    mode: RecommendationMode
+    score: float
+    reasons: list[str]
+    tags: list[str]
+    status: RecommendationStatus
+    skip_reason: str | None
+    snooze_until: str | None
+    created_at: str
+
+
+class RecommendationListResponse(BaseModel):
+    rating_base: int
+    target_rating: int
+    catalog_count: int
+    items: list[RecommendationItemResponse]
+
+
+class RecommendationActionRequest(BaseModel):
+    action: RecommendationAction
+    skip_reason: str | None = Field(default=None, max_length=200)
+    snooze_days: int = Field(default=7, ge=1, le=90)
+
+
+class RecommendationActionResponse(BaseModel):
+    recommendation: RecommendationItemResponse
+    added_item_id: int | None = None
+    replacement: RecommendationItemResponse | None = None
+
+
 class SyncRequest(BaseModel):
     handle: str = Field(..., min_length=1, max_length=64)
 
@@ -378,7 +464,9 @@ class SyncStateResponse(BaseModel):
     current_rating: int | None
     last_submission_id: int
     daily_review_cap: int
+    target_rating: int | None = 1600
     last_synced_at: str | None
+    last_catalog_synced_at: str | None = None
 
 
 class SyncResponse(BaseModel):

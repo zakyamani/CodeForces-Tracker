@@ -10,16 +10,24 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 
+from .catalog import compute_diagnostics, sync_catalog
 from .cf_sync import CodeforcesClient, SyncError, sync_handle
 from .companion import CompanionEventHub, CompanionListenerManager
 from .db import get_connection, init_db
+from .recommender import (
+    act_on_recommendation,
+    generate_daily_recommendations,
+    list_recommendations,
+)
 from .schemas import (
     AnalyticsSummaryResponse,
+    CatalogSyncResponse,
     CompanionStatusResponse,
     CreateHintRequest,
     CreateItemRequest,
     CreateReviewRequest,
     DailyQueueResponse,
+    DiagnosticsResponse,
     HealthResponse,
     HeatmapCell,
     HeatmapCellDetailResponse,
@@ -31,6 +39,9 @@ from .schemas import (
     ItemStatus,
     QueueItemResponse,
     RatingBand,
+    RecommendationActionRequest,
+    RecommendationActionResponse,
+    RecommendationListResponse,
     ReviewMode,
     ReviewResponse,
     RootCause,
@@ -1684,7 +1695,8 @@ def get_sync_state() -> SyncStateResponse | None:
     try:
         row = conn.execute(
             """
-            SELECT handle, current_rating, last_submission_id, daily_review_cap, last_synced_at
+            SELECT handle, current_rating, last_submission_id, daily_review_cap,
+                   target_rating, last_synced_at, last_catalog_synced_at
             FROM sync_state
             WHERE handle != '_local'
             ORDER BY last_synced_at DESC
@@ -1698,7 +1710,38 @@ def get_sync_state() -> SyncStateResponse | None:
             current_rating=row["current_rating"],
             last_submission_id=row["last_submission_id"],
             daily_review_cap=row["daily_review_cap"],
+            target_rating=row["target_rating"],
             last_synced_at=row["last_synced_at"],
+            last_catalog_synced_at=row["last_catalog_synced_at"],
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/catalog/sync", response_model=CatalogSyncResponse)
+def sync_problem_catalog(
+    force: bool = Query(default=False),
+    cf_client: CodeforcesClient = Depends(get_cf_client),
+) -> CatalogSyncResponse:
+    conn = get_connection()
+    try:
+        result = sync_catalog(conn, cf_client=cf_client, force=force)
+        return CatalogSyncResponse(**result)
+    except SyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    finally:
+        conn.close()
+
+
+@app.get("/analytics/diagnostics", response_model=DiagnosticsResponse)
+def get_analytics_diagnostics(
+    handle: str | None = Query(default=None),
+    window_days: int | None = Query(default=None, ge=1, le=365),
+) -> DiagnosticsResponse:
+    conn = get_connection()
+    try:
+        return DiagnosticsResponse(
+            **compute_diagnostics(conn, handle=handle, window_days=window_days)
         )
     finally:
         conn.close()
@@ -1710,7 +1753,7 @@ def update_sync_settings(payload: UpdateSettingsRequest) -> SettingsResponse:
     try:
         row = conn.execute(
             """
-            SELECT handle
+            SELECT handle, daily_review_cap, target_rating
             FROM sync_state
             WHERE handle != '_local'
             ORDER BY last_synced_at DESC
@@ -1718,22 +1761,88 @@ def update_sync_settings(payload: UpdateSettingsRequest) -> SettingsResponse:
             """
         ).fetchone()
         if row is not None:
+            new_cap = (
+                payload.daily_review_cap
+                if payload.daily_review_cap is not None
+                else int(row["daily_review_cap"])
+            )
+            new_target = (
+                payload.target_rating
+                if payload.target_rating is not None
+                else (int(row["target_rating"]) if row["target_rating"] is not None else 1600)
+            )
             conn.execute(
-                "UPDATE sync_state SET daily_review_cap = ? WHERE handle = ?",
-                (payload.daily_review_cap, row["handle"]),
+                "UPDATE sync_state SET daily_review_cap = ?, target_rating = ? WHERE handle = ?",
+                (new_cap, new_target, row["handle"]),
             )
         else:
+            existing_local = conn.execute(
+                "SELECT daily_review_cap, target_rating FROM sync_state WHERE handle = '_local'"
+            ).fetchone()
+            new_cap = (
+                payload.daily_review_cap
+                if payload.daily_review_cap is not None
+                else (int(existing_local["daily_review_cap"]) if existing_local else 3)
+            )
+            new_target = (
+                payload.target_rating
+                if payload.target_rating is not None
+                else (
+                    int(existing_local["target_rating"])
+                    if existing_local and existing_local["target_rating"] is not None
+                    else 1600
+                )
+            )
             conn.execute(
                 """
-                INSERT INTO sync_state (handle, daily_review_cap)
-                VALUES ('_local', ?)
+                INSERT INTO sync_state (handle, daily_review_cap, target_rating)
+                VALUES ('_local', ?, ?)
                 ON CONFLICT(handle) DO UPDATE SET
-                    daily_review_cap = excluded.daily_review_cap
+                    daily_review_cap = excluded.daily_review_cap,
+                    target_rating = excluded.target_rating
                 """,
-                (payload.daily_review_cap,),
+                (new_cap, new_target),
             )
         conn.commit()
-        return SettingsResponse(daily_review_cap=payload.daily_review_cap)
+        return SettingsResponse(daily_review_cap=new_cap, target_rating=new_target)
+    finally:
+        conn.close()
+
+
+@app.get("/recommendations", response_model=RecommendationListResponse)
+def get_recommendations() -> RecommendationListResponse:
+    conn = get_connection()
+    try:
+        return RecommendationListResponse(**list_recommendations(conn))
+    finally:
+        conn.close()
+
+
+@app.post("/recommendations/generate", response_model=RecommendationListResponse)
+def post_generate_recommendations() -> RecommendationListResponse:
+    conn = get_connection()
+    try:
+        return RecommendationListResponse(**generate_daily_recommendations(conn))
+    finally:
+        conn.close()
+
+
+@app.post("/recommendations/{rec_id}/action", response_model=RecommendationActionResponse)
+def post_recommendation_action(
+    rec_id: int, payload: RecommendationActionRequest
+) -> RecommendationActionResponse:
+    conn = get_connection()
+    try:
+        result = act_on_recommendation(
+            conn,
+            rec_id=rec_id,
+            action=payload.action,
+            skip_reason=payload.skip_reason,
+            snooze_days=payload.snooze_days,
+        )
+        return RecommendationActionResponse(**result)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     finally:
         conn.close()
 

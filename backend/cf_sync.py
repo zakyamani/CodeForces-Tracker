@@ -131,6 +131,10 @@ class CodeforcesClient:
         )
         return result if isinstance(result, list) else []
 
+    def fetch_problemset_problems(self) -> dict[str, Any]:
+        result = self._request("problemset.problems", {})
+        return result if isinstance(result, dict) else {"problems": [], "problemStatistics": []}
+
 
 def sync_handle(
     conn: sqlite3.Connection,
@@ -306,6 +310,14 @@ def sync_handle(
         language = sub.get("programmingLanguage")
         time_ms = sub.get("timeConsumedMillis")
         memory_bytes = sub.get("memoryConsumedBytes")
+        relative_time_raw = sub.get("relativeTimeSeconds")
+        relative_time_seconds = (
+            int(relative_time_raw) if isinstance(relative_time_raw, int) else None
+        )
+        passed_test_raw = sub.get("passedTestCount")
+        passed_test_count = (
+            int(passed_test_raw) if isinstance(passed_test_raw, int) else None
+        )
         creation_ts = sub.get("creationTimeSeconds")
         submitted_at = (
             _epoch_to_iso_utc(int(creation_ts)) if isinstance(creation_ts, int) else now_iso
@@ -322,9 +334,11 @@ def sync_handle(
                 programming_language,
                 time_consumed_ms,
                 memory_consumed_bytes,
+                relative_time_seconds,
+                passed_test_count,
                 submitted_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 sub_id,
@@ -335,6 +349,8 @@ def sync_handle(
                 language,
                 time_ms,
                 memory_bytes,
+                relative_time_seconds,
+                passed_test_count,
                 submitted_at,
             ),
         )

@@ -131,7 +131,9 @@ export interface SyncState {
   current_rating: number | null;
   last_submission_id: number;
   daily_review_cap: number;
+  target_rating: number | null;
   last_synced_at: string | null;
+  last_catalog_synced_at: string | null;
 }
 
 export interface SyncResult {
@@ -372,6 +374,95 @@ export interface CompanionProblemEvent {
   created: boolean;
   captured_at: string;
 }
+
+export interface CatalogSyncResult {
+  status: "synced" | "cached";
+  problems_cached: number;
+  tags_cached: number;
+  enriched_problems: number;
+  last_catalog_synced_at: string;
+}
+
+export interface PassedTestBucket {
+  bucket: "test_1" | "early_2_5" | "mid_6_15" | "late_16_plus";
+  label: string;
+  count: number;
+}
+
+export interface SolveSpeedBandStat {
+  rating_band: RatingBand;
+  solve_count: number;
+  median_minutes: number;
+}
+
+export interface CoverageGapItem {
+  tag: string;
+  catalog_count: number;
+  ac_count: number;
+  target_count: number;
+  tag_freq_weight: number;
+  coverage_gap: number;
+}
+
+export interface DiagnosticsResponse {
+  rating_base: number;
+  rating_max: number;
+  catalog_count: number;
+  last_catalog_synced_at: string | null;
+  avg_attempts_before_ac: number | null;
+  wa_with_test_count: number;
+  passed_test_buckets: PassedTestBucket[];
+  solve_speed_by_band: SolveSpeedBandStat[];
+  coverage_gaps: CoverageGapItem[];
+}
+
+export type RecommendationMode = "weakness_attack" | "speed_drill" | "stretch" | "mashup";
+export type RecommendationStatus =
+  | "suggested"
+  | "accepted"
+  | "skipped"
+  | "snoozed"
+  | "completed";
+export type RecommendationAction = "accept" | "skip" | "snooze" | "reroll";
+
+export interface RecommendationItem {
+  id: number;
+  contest_id: number;
+  problem_index: string;
+  code: string;
+  name: string;
+  rating: number | null;
+  solved_count: number;
+  url: string;
+  mode: RecommendationMode;
+  score: number;
+  reasons: string[];
+  tags: string[];
+  status: RecommendationStatus;
+  skip_reason: string | null;
+  snooze_until: string | null;
+  created_at: string;
+}
+
+export interface RecommendationListResponse {
+  rating_base: number;
+  target_rating: number;
+  catalog_count: number;
+  items: RecommendationItem[];
+}
+
+export interface RecommendationActionResponse {
+  recommendation: RecommendationItem;
+  added_item_id: number | null;
+  replacement: RecommendationItem | null;
+}
+
+export const RECOMMENDATION_MODE_LABELS: Record<RecommendationMode, string> = {
+  weakness_attack: "Weakness Attack",
+  speed_drill: "Speed Drill",
+  stretch: "Blind Spot / Stretch",
+  mashup: "Mashup",
+};
 
 export const ROOT_CAUSE_OPTIONS: { value: RootCause; label: string }[] = [
   { value: "observation", label: "Observation" },

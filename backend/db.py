@@ -12,11 +12,13 @@ SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS sync_state (
-    handle              TEXT PRIMARY KEY,
-    current_rating      INTEGER,
-    last_submission_id  INTEGER NOT NULL DEFAULT 0,
-    daily_review_cap    INTEGER NOT NULL DEFAULT 3 CHECK (daily_review_cap BETWEEN 1 AND 20),
-    last_synced_at      TEXT
+    handle                  TEXT PRIMARY KEY,
+    current_rating          INTEGER,
+    last_submission_id      INTEGER NOT NULL DEFAULT 0,
+    daily_review_cap        INTEGER NOT NULL DEFAULT 3 CHECK (daily_review_cap BETWEEN 1 AND 20),
+    target_rating           INTEGER DEFAULT 1600,
+    last_synced_at          TEXT,
+    last_catalog_synced_at  TEXT
 );
 
 CREATE TABLE IF NOT EXISTS problems (
@@ -51,6 +53,8 @@ CREATE TABLE IF NOT EXISTS cf_submissions (
     programming_language    TEXT,
     time_consumed_ms        INTEGER,
     memory_consumed_bytes   INTEGER,
+    relative_time_seconds   INTEGER,
+    passed_test_count       INTEGER,
     submitted_at            TEXT NOT NULL,
     FOREIGN KEY (problem_id) REFERENCES problems(id) ON DELETE CASCADE
 );
@@ -117,11 +121,51 @@ CREATE TABLE IF NOT EXISTS review_logs (
     FOREIGN KEY (upsolve_item_id) REFERENCES upsolve_items(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS cf_catalog_problems (
+    contest_id      INTEGER NOT NULL,
+    problem_index   TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    rating          INTEGER,
+    solved_count    INTEGER NOT NULL DEFAULT 0,
+    url             TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (contest_id, problem_index)
+);
+
+CREATE TABLE IF NOT EXISTS cf_catalog_tags (
+    contest_id      INTEGER NOT NULL,
+    problem_index   TEXT NOT NULL,
+    tag             TEXT NOT NULL,
+    PRIMARY KEY (contest_id, problem_index, tag),
+    FOREIGN KEY (contest_id, problem_index)
+        REFERENCES cf_catalog_problems(contest_id, problem_index) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS recommendations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    contest_id      INTEGER NOT NULL,
+    problem_index   TEXT NOT NULL,
+    mode            TEXT NOT NULL CHECK (mode IN ('weakness_attack', 'speed_drill', 'stretch', 'mashup')),
+    score           REAL NOT NULL,
+    reasons_json    TEXT NOT NULL DEFAULT '[]',
+    status          TEXT NOT NULL DEFAULT 'suggested'
+                    CHECK (status IN ('suggested', 'accepted', 'skipped', 'snoozed', 'completed')),
+    skip_reason     TEXT,
+    snooze_until    TEXT,
+    created_at      TEXT NOT NULL,
+    resolved_at     TEXT,
+    FOREIGN KEY (contest_id, problem_index)
+        REFERENCES cf_catalog_problems(contest_id, problem_index)
+);
+
 CREATE INDEX IF NOT EXISTS idx_upsolve_due ON upsolve_items(status, next_due_at);
 CREATE INDEX IF NOT EXISTS idx_problem_tags_tag ON problem_tags(tag);
 CREATE INDEX IF NOT EXISTS idx_subs_problem_verdict ON cf_submissions(problem_id, verdict, submitted_at DESC);
 CREATE INDEX IF NOT EXISTS idx_review_logs_item_time ON review_logs(upsolve_item_id, reviewed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_problems_contest_index ON problems(contest_id, problem_index);
+CREATE INDEX IF NOT EXISTS idx_catalog_rating ON cf_catalog_problems(rating);
+CREATE INDEX IF NOT EXISTS idx_catalog_tags_tag ON cf_catalog_tags(tag);
+CREATE INDEX IF NOT EXISTS idx_recs_status_problem ON recommendations(status, contest_id, problem_index);
 """
 
 REVIEW_LOGS_V2_1_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -132,15 +176,38 @@ REVIEW_LOGS_V2_1_COLUMNS: tuple[tuple[str, str], ...] = (
     ("reverted_at", "TEXT"),
 )
 
+SYNC_STATE_V3_1_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("target_rating", "INTEGER DEFAULT 1600"),
+    ("last_catalog_synced_at", "TEXT"),
+)
 
-def _ensure_review_logs_columns(conn: sqlite3.Connection) -> None:
+CF_SUBMISSIONS_V3_1_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("relative_time_seconds", "INTEGER"),
+    ("passed_test_count", "INTEGER"),
+)
+
+
+def _ensure_table_columns(
+    conn: sqlite3.Connection,
+    table_name: str,
+    columns: tuple[tuple[str, str], ...],
+) -> None:
     existing = {
         str(row["name"])
-        for row in conn.execute("PRAGMA table_info(review_logs)").fetchall()
+        for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
     }
-    for col_name, col_type in REVIEW_LOGS_V2_1_COLUMNS:
+    for col_name, col_type in columns:
         if col_name not in existing:
-            conn.execute(f"ALTER TABLE review_logs ADD COLUMN {col_name} {col_type}")
+            conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}")
+
+
+def _ensure_review_logs_columns(conn: sqlite3.Connection) -> None:
+    _ensure_table_columns(conn, "review_logs", REVIEW_LOGS_V2_1_COLUMNS)
+
+
+def _ensure_v3_1_columns(conn: sqlite3.Connection) -> None:
+    _ensure_table_columns(conn, "sync_state", SYNC_STATE_V3_1_COLUMNS)
+    _ensure_table_columns(conn, "cf_submissions", CF_SUBMISSIONS_V3_1_COLUMNS)
 
 
 def _backup_db_file(db_path: Path) -> Path | None:
@@ -331,6 +398,7 @@ def init_db(db_path: Path | None = None) -> None:
     try:
         conn.executescript(SCHEMA_SQL)
         _ensure_review_logs_columns(conn)
+        _ensure_v3_1_columns(conn)
         _migrate_multi_platform(conn, target)
         conn.commit()
     finally:

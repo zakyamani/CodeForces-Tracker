@@ -7,14 +7,19 @@ import {
   fetchHealth,
   fetchItems,
   fetchQueue,
+  fetchRecommendations,
   fetchSyncState,
+  generateRecommendations,
 } from "./api";
 import { AnalyticsSummary } from "./components/AnalyticsSummary";
 import { DailyQueue } from "./components/DailyQueue";
+import { DiagnosticsPanels } from "./components/DiagnosticsPanels";
 import { FilterBar } from "./components/FilterBar";
 import { ProblemList } from "./components/ProblemList";
 import { QuickAddForm } from "./components/QuickAddForm";
+import { RecommendTab } from "./components/RecommendTab";
 import { SyncBar } from "./components/SyncBar";
+import { TodayTab } from "./components/TodayTab";
 import { WeaknessHeatmap } from "./components/WeaknessHeatmap";
 import {
   EMPTY_FILTERS,
@@ -26,6 +31,7 @@ import {
   type ItemFilters,
   type ProblemHint,
   type RatingBand,
+  type RecommendationListResponse,
   type ReviewResult,
   type SyncResult,
   type SyncState,
@@ -39,15 +45,17 @@ interface CompanionBatchToast {
 }
 
 type ConnectionState = "checking" | "connected" | "offline";
-type ActiveTab = "queue" | "diagnose" | "items";
+type ActiveTab = "today" | "diagnose" | "recommend" | "queue" | "items";
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("queue");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("today");
   const [items, setItems] = useState<UpsolveItem[]>([]);
   const [filters, setFilters] = useState<ItemFilters>(EMPTY_FILTERS);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [queue, setQueue] = useState<DailyQueueData | null>(null);
   const [summary, setSummary] = useState<AnalyticsSummaryData | null>(null);
+  const [recs, setRecs] = useState<RecommendationListResponse | null>(null);
+  const [generatingRecs, setGeneratingRecs] = useState(false);
   const [syncState, setSyncState] = useState<SyncState | null>(null);
   const [companionStatus, setCompanionStatus] = useState<CompanionStatus | null>(null);
   const [companionToast, setCompanionToast] = useState<CompanionBatchToast | null>(null);
@@ -62,7 +70,7 @@ export function App() {
     setLoading(true);
     setError(null);
     try {
-      const [health, itemList, queueData, summaryData, latestSync, compStatus] =
+      const [health, itemList, queueData, summaryData, latestSync, compStatus, recData] =
         await Promise.all([
           fetchHealth(),
           fetchItems(filters),
@@ -70,6 +78,7 @@ export function App() {
           fetchAnalyticsSummary(),
           fetchSyncState(),
           fetchCompanionStatus().catch(() => null),
+          fetchRecommendations().catch(() => null),
         ]);
       setConnection(health.status === "ok" ? "connected" : "offline");
       setItems(itemList);
@@ -78,6 +87,9 @@ export function App() {
       setSyncState(latestSync);
       if (compStatus) {
         setCompanionStatus(compStatus);
+      }
+      if (recData) {
+        setRecs(recData);
       }
     } catch (err) {
       setConnection("offline");
@@ -123,16 +135,30 @@ export function App() {
   }, []);
 
   const refreshAllData = useCallback(async () => {
-    const [itemList, queueData, summaryData] = await Promise.all([
+    const [itemList, queueData, summaryData, recData] = await Promise.all([
       fetchItems(filters),
       fetchQueue(),
       fetchAnalyticsSummary(),
+      fetchRecommendations().catch(() => null),
     ]);
     setItems(itemList);
     setQueue(queueData);
     setSummary(summaryData);
+    if (recData) {
+      setRecs(recData);
+    }
     setConnection("connected");
   }, [filters]);
+
+  const handleGenerateRecs = useCallback(async () => {
+    setGeneratingRecs(true);
+    try {
+      const generated = await generateRecommendations();
+      setRecs(generated);
+    } finally {
+      setGeneratingRecs(false);
+    }
+  }, []);
 
   // Subscribe to Competitive Companion SSE stream for live updates & grouped batch toasts
   useEffect(() => {
@@ -206,7 +232,9 @@ export function App() {
       current_rating: result.current_rating,
       last_submission_id: result.last_submission_id,
       daily_review_cap: prev?.daily_review_cap ?? 3,
+      target_rating: prev?.target_rating ?? 1600,
       last_synced_at: result.last_synced_at,
+      last_catalog_synced_at: prev?.last_catalog_synced_at ?? null,
     }));
     await refreshAllData();
   }
@@ -346,6 +374,50 @@ export function App() {
         >
           <button
             type="button"
+            aria-current={activeTab === "today" ? "page" : undefined}
+            onClick={() => setActiveTab("today")}
+            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
+              activeTab === "today"
+                ? "border-accent bg-accent-soft text-accent-hover"
+                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+            }`}
+          >
+            <span>Today</span>
+          </button>
+
+          <button
+            type="button"
+            aria-current={activeTab === "diagnose" ? "page" : undefined}
+            onClick={() => setActiveTab("diagnose")}
+            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
+              activeTab === "diagnose"
+                ? "border-accent bg-accent-soft text-accent-hover"
+                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+            }`}
+          >
+            <span>Diagnose</span>
+          </button>
+
+          <button
+            type="button"
+            aria-current={activeTab === "recommend" ? "page" : undefined}
+            onClick={() => setActiveTab("recommend")}
+            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
+              activeTab === "recommend"
+                ? "border-accent bg-accent-soft text-accent-hover"
+                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
+            }`}
+          >
+            <span>Recommend</span>
+            {recs && recs.items.length > 0 && (
+              <span className="rounded bg-canvas px-1.5 py-0.5 font-mono text-xs tabular-nums">
+                {recs.items.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             aria-current={activeTab === "queue" ? "page" : undefined}
             onClick={() => setActiveTab("queue")}
             className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
@@ -360,19 +432,6 @@ export function App() {
                 {queue.remaining_quota}/{queue.daily_review_cap}
               </span>
             )}
-          </button>
-
-          <button
-            type="button"
-            aria-current={activeTab === "diagnose" ? "page" : undefined}
-            onClick={() => setActiveTab("diagnose")}
-            className={`inline-flex min-h-11 items-center gap-2 rounded-md border px-4 py-2 text-sm font-semibold transition-colors ${
-              activeTab === "diagnose"
-                ? "border-accent bg-accent-soft text-accent-hover"
-                : "border-border-subtle bg-surface text-ink-secondary hover:border-border-strong hover:text-ink-primary"
-            }`}
-          >
-            <span>Diagnose</span>
           </button>
 
           <button
@@ -392,7 +451,32 @@ export function App() {
           </button>
         </nav>
 
-        {activeTab === "queue" ? (
+        {activeTab === "today" ? (
+          <TodayTab
+            syncState={syncState}
+            queue={queue}
+            summary={summary}
+            recs={recs}
+            generating={generatingRecs}
+            onGenerateRecs={handleGenerateRecs}
+            onGoToQueue={() => setActiveTab("queue")}
+            onGoToRecommend={() => setActiveTab("recommend")}
+            onGoToDiagnose={() => setActiveTab("diagnose")}
+            onTargetUpdated={(targetRating) =>
+              setSyncState((prev) =>
+                prev ? { ...prev, target_rating: targetRating } : prev
+              )
+            }
+          />
+        ) : activeTab === "recommend" ? (
+          <RecommendTab
+            recs={recs}
+            generating={generatingRecs}
+            onGenerate={handleGenerateRecs}
+            onActionDone={refreshAllData}
+            onGoToDiagnose={() => setActiveTab("diagnose")}
+          />
+        ) : activeTab === "queue" ? (
           <DailyQueue
             queue={queue}
             loading={loading}
@@ -410,10 +494,13 @@ export function App() {
             onCapUpdated={refreshAllData}
           />
         ) : activeTab === "diagnose" ? (
-          <WeaknessHeatmap
-            onPracticeCell={handlePracticeHeatmapCell}
-            onUpsolveAdded={refreshAllData}
-          />
+          <>
+            <WeaknessHeatmap
+              onPracticeCell={handlePracticeHeatmapCell}
+              onUpsolveAdded={refreshAllData}
+            />
+            <DiagnosticsPanels onCatalogSynced={refreshAllData} />
+          </>
         ) : (
           <>
             <AnalyticsSummary
