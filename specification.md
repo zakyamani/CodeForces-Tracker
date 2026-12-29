@@ -1,369 +1,267 @@
-# Project Specification: Codeforces Upsolving Tracker (MVP)
+# Technical Specification: CP Superapp (V2 + V3)
 
-Dokumen ini adalah spesifikasi teknis lengkap untuk membangun **Codeforces Upsolving Tracker** dengan sistem *spaced repetition* (**CP-SM2**). Dirancang agar ringan dijalankan lokal, minim friksi saat dipakai harian, dan siap dikembangkan ke algoritma yang lebih canggih (seperti FSRS) di masa depan.
+Dokumen ini adalah spesifikasi teknis terpadu untuk meningkatkan **Codeforces Upsolving Tracker (MVP V1)** menjadi **CP Superapp** dengan alur *closed-loop*: setiap submission, durasi solve, dan hasil review otomatis memperbarui peta kelemahan pengguna, lalu peta tersebut menentukan rekomendasi soal harian dan sesi *mini-mashup*.
 
-## 1. Tech Stack & Arsitektur
+> **Prasyarat:** MVP Slice 1–4 (`codeforces_upsolving_tracker_spec.md`) sudah berjalan dengan tabel inti `sync_state`, `problems`, `problem_tags`, `cf_submissions`, `upsolve_items`, `problem_hints`, dan `review_logs`.
 
-* **Backend:** Python + FastAPI + SQLite (portabel ke PostgreSQL/Neon)
-* **Frontend:** React + Vite + Tailwind CSS (*dark mode* dengan aksen hijau)
-* **Integrasi Eksternal:** Codeforces Public API (`user.status`, `user.rating`)
-* **Target Estimasi MVP:** \~2–3 hari kerja
+---
 
-## 2. Fitur MVP & Batasan Ruang Lingkup
+## 1. Tech Stack & Prinsip Arsitektur
 
-### Fitur Inti (MVP)
+* **Backend:** Python + FastAPI + SQLite (WAL mode aktif; portabel ke PostgreSQL).
+* **Frontend:** React + Vite + Tailwind CSS (*dark mode* dengan aksen hijau).
+* **Integrasi Eksternal:**
+  * Codeforces Public API (`user.status`, `user.rating`, `problemset.problems` dengan cache lokal TTL 24 jam).
+  * Competitive Companion browser extension (HTTP listener lokal terintegrasi di `lifespan` FastAPI).
+* **Non-Goals (Tetap Out of Scope):** login/multi-user, Redis/worker eksternal, scraping HTML soal, atau model ML berat.
+* **Prinsip Utama:**
+  1. *Zero-friction daily use* — navigasi review berbasis keyboard & listener satu klik.
+  2. *Anti-spoiler by default* — tag soal dan hint bertingkat tertutup saat latihan/review.
+  3. *Closed-loop explainability* — setiap rekomendasi soal wajib menyertakan alasan eksplisit.
 
-1. **Incremental Sync Codeforces:**
-   * Tarik riwayat submission publik untuk handle target lewat Codeforces API.
-   * Saring otomatis soal dari `CONTESTANT`, `OUT_OF_COMPETITION`, atau `VIRTUAL` yang belum punya verdict `OK` sebagai kandidat `to_upsolve`.
-   * `PRACTICE` tanpa AC disimpan sebagai sumber opsional (`auto_practice`) agar antrean utama tetap bersih.
+---
 
-2. **Manual Quick-Add via URL:**
-   * Tempel tautan soal (`/contest/{id}/problem/{idx}` atau `/problemset/problem/{id}/{idx}`) untuk menambahkan soal latihan di luar kontes.
+## 2. Migrasi Skema Database (SQLite V1 → V2/V3)
 
-3. **Post-Mortem & Hint Bertingkat (Anti-Spoiler):**
-   * Setiap item menyimpan 1 kategori akar masalah (`root_cause`): `observation`, `edge_case`, `implementation`, `algorithm_gap`, `math_proof`, atau `time_management`.
-   * Catatan jebakan/counterexample singkat (`pitfall_note`).
-   * Hint bertingkat yang *default*-nya tertutup (collapsed) saat sesi review:
-     1. `observation` — arah awal atau pola kecil tanpa membocorkan ide utama.
-     2. `key_idea` — struktur data, *state* DP, atau lemma inti.
-     3. `complexity` — target kompleksitas atau batasan `long long`/memori.
-     4. `solution_outline` — ringkasan solusi penuh (opsi terakhir).
+> **Wajib:** Buat backup `backend/data/tracker.db` sebelum menjalankan migrasi pertama kali. Aktifkan `PRAGMA journal_mode = WAL;`, `PRAGMA busy_timeout = 5000;`, dan `PRAGMA foreign_keys = ON;` pada setiap koneksi.
 
-4. **Daily Review Queue dengan Batas Harian:**
-   * Menampilkan soal jatuh tempo (`next_due_at <= now`) dengan batas default **3 soal/hari** (`daily_review_cap`).
-
-5. **Dua Mode Review & Skor Kualitas (0–5):**
-   * `mental` (\~5–10 menit): Tebak ide kunci, kompleksitas, dan *edge case* tanpa coding penuh.
-   * `full_code` (\~20–45 menit): Implementasi ulang hingga AC di Codeforces; dapat terdeteksi otomatis saat sync menemukan verdict `OK` baru.
-
-6. **Filter Ringkas & Dashboard Mini:**
-   * Filter berdasarkan status, rentang rating, tag, serta `root_cause` untuk memantau kelemahan dominan.
-
-### Out of Scope (Tunda ke V2)
-
-* Login / multi-user
-* Scraping HTML narasi soal dari web Codeforces (cukup simpan metadata + link asli)
-* Integrasi Competitive Companion
-* Parameter optimizer FSRS
-
-## 3. Skema Database (SQLite, Portabel ke PostgreSQL)
+### 2.1 Penambahan Kolom (Aman via `ALTER TABLE`)
 
 ```sql
-PRAGMA foreign_keys = ON;
+-- 1) Konfigurasi target & cache katalog di sync_state
+ALTER TABLE sync_state ADD COLUMN target_rating INTEGER DEFAULT 1600;
+ALTER TABLE sync_state ADD COLUMN last_catalog_synced_at TEXT;
 
-CREATE TABLE sync_state (
-    handle              TEXT PRIMARY KEY,
-    current_rating      INTEGER,
-    last_submission_id  INTEGER NOT NULL DEFAULT 0,
-    daily_review_cap    INTEGER NOT NULL DEFAULT 3 CHECK (daily_review_cap BETWEEN 1 AND 20),
-    last_synced_at      TEXT
-);
+-- 2) Sinyal diagnostik eksekusi dari Codeforces user.status
+ALTER TABLE cf_submissions ADD COLUMN relative_time_seconds INTEGER;
+ALTER TABLE cf_submissions ADD COLUMN passed_test_count INTEGER;
 
-CREATE TABLE problems (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+-- 3) Snapshot state sebelumnya untuk fitur Undo di review_logs (append-only)
+ALTER TABLE review_logs ADD COLUMN prev_repetitions INTEGER;
+ALTER TABLE review_logs ADD COLUMN prev_lapses INTEGER;
+ALTER TABLE review_logs ADD COLUMN prev_next_due_at TEXT;
+ALTER TABLE review_logs ADD COLUMN prev_status TEXT;
+ALTER TABLE review_logs ADD COLUMN reverted_at TEXT; -- NULL = log aktif
+```
+
+### 2.2 Rebuild Tabel untuk Multi-Platform (`problems` & `upsolve_items`)
+
+Karena SQLite tidak mendukung perubahan `CHECK` dan `NOT NULL` langsung via `ALTER TABLE`, lakukan rebuild dalam transaksi dengan `PRAGMA foreign_keys = OFF;`, lalu verifikasi dengan `PRAGMA foreign_key_check;`:
+
+* **`problems` (kolom baru):**
+  * `platform TEXT NOT NULL DEFAULT 'codeforces'` (`codeforces`, `codeforces_gym`, `atcoder`, `cses`, `tlx`, `other`)
+  * `external_id TEXT` (backfill: `contest_id || ':' || problem_index` atau format kanonikal `cf:{cid}:{idx}`)
+  * `group_name TEXT`
+  * `time_limit_ms INTEGER`
+  * `memory_limit_mb INTEGER`
+  * `contest_id` dan `problem_index` menjadi *nullable* untuk platform non-CF.
+  * Constraint unik: `UNIQUE (platform, external_id)`.
+* **`upsolve_items`:** perluas constraint `CHECK` pada `source` menjadi:
+  `CHECK (source IN ('auto_contest', 'auto_practice', 'manual', 'companion'))`.
+
+### 2.3 Tabel Baru V3
+
+```sql
+-- Cache katalog publik Codeforces (problemset.problems, TTL ~24 jam)
+CREATE TABLE IF NOT EXISTS cf_catalog_problems (
     contest_id      INTEGER NOT NULL,
     problem_index   TEXT NOT NULL,
     name            TEXT NOT NULL,
-    rating          INTEGER, -- nullable untuk soal unrated / Gym
+    rating          INTEGER,
+    solved_count    INTEGER NOT NULL DEFAULT 0,
     url             TEXT NOT NULL,
-    UNIQUE (contest_id, problem_index)
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (contest_id, problem_index)
 );
 
-CREATE TABLE problem_tags (
-    problem_id  INTEGER NOT NULL,
-    tag         TEXT NOT NULL,
-    PRIMARY KEY (problem_id, tag),
-    FOREIGN KEY (problem_id) REFERENCES problems(id) ON DELETE CASCADE
+CREATE TABLE IF NOT EXISTS cf_catalog_tags (
+    contest_id      INTEGER NOT NULL,
+    problem_index   TEXT NOT NULL,
+    tag             TEXT NOT NULL,
+    PRIMARY KEY (contest_id, problem_index, tag),
+    FOREIGN KEY (contest_id, problem_index)
+        REFERENCES cf_catalog_problems(contest_id, problem_index) ON DELETE CASCADE
 );
 
-CREATE TABLE cf_submissions (
-    submission_id           INTEGER PRIMARY KEY,
-    problem_id              INTEGER NOT NULL,
-    handle                  TEXT NOT NULL,
-    verdict                 TEXT,
-    participant_type        TEXT,
-    programming_language    TEXT,
-    time_consumed_ms        INTEGER,
-    memory_consumed_bytes   INTEGER,
-    submitted_at            TEXT NOT NULL, -- ISO-8601 UTC
-    FOREIGN KEY (problem_id) REFERENCES problems(id) ON DELETE CASCADE
+-- Riwayat & feedback rekomendasi soal
+CREATE TABLE IF NOT EXISTS recommendations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    contest_id      INTEGER NOT NULL,
+    problem_index   TEXT NOT NULL,
+    mode            TEXT NOT NULL CHECK (mode IN ('weakness_attack', 'speed_drill', 'stretch', 'mashup')),
+    score           REAL NOT NULL,
+    reasons_json    TEXT NOT NULL DEFAULT '[]',
+    status          TEXT NOT NULL DEFAULT 'suggested'
+                    CHECK (status IN ('suggested', 'accepted', 'skipped', 'snoozed', 'completed')),
+    skip_reason     TEXT,
+    snooze_until    TEXT,
+    created_at      TEXT NOT NULL,
+    resolved_at     TEXT,
+    FOREIGN KEY (contest_id, problem_index)
+        REFERENCES cf_catalog_problems(contest_id, problem_index)
 );
 
-CREATE TABLE upsolve_items (
-    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-    problem_id            INTEGER NOT NULL UNIQUE,
-    source                TEXT NOT NULL CHECK (source IN ('auto_contest', 'auto_practice', 'manual')),
-    status                TEXT NOT NULL DEFAULT 'to_upsolve'
-                          CHECK (status IN ('to_upsolve', 'reviewing', 'mastered', 'archived')),
-    root_cause            TEXT CHECK (
-                          root_cause IS NULL OR root_cause IN (
-                              'observation', 'edge_case', 'implementation',
-                              'algorithm_gap', 'math_proof', 'time_management'
-                          )),
-    pitfall_note          TEXT NOT NULL DEFAULT '',
-    contest_attempted_at  TEXT,
-    first_ac_at           TEXT,
-
-    -- State Spaced Repetition (CP-SM2)
-    sr_repetitions        INTEGER NOT NULL DEFAULT 0 CHECK (sr_repetitions >= 0),
-    sr_interval_days      REAL NOT NULL DEFAULT 0 CHECK (sr_interval_days >= 0),
-    sr_ease_factor        REAL NOT NULL DEFAULT 2.5 CHECK (sr_ease_factor >= 1.3),
-    sr_lapses             INTEGER NOT NULL DEFAULT 0 CHECK (sr_lapses >= 0),
-    last_reviewed_at      TEXT,
-    next_due_at           TEXT,
-
-    priority_boost        INTEGER NOT NULL DEFAULT 0,
-    created_at            TEXT NOT NULL,
-    updated_at            TEXT NOT NULL,
-    FOREIGN KEY (problem_id) REFERENCES problems(id) ON DELETE CASCADE
+-- Sesi latihan berwaktu (Speed Drill & Mini-Mashup)
+CREATE TABLE IF NOT EXISTS training_sessions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    title           TEXT NOT NULL,
+    session_type    TEXT NOT NULL CHECK (session_type IN ('speed_drill', 'mashup', 'virtual_contest')),
+    duration_min    INTEGER NOT NULL,
+    started_at      TEXT,
+    ended_at        TEXT,
+    problem_refs    TEXT NOT NULL, -- JSON array [{"contest_id":..., "index":..., "solved":bool}]
+    reflection      TEXT NOT NULL DEFAULT ''
 );
 
-CREATE TABLE problem_hints (
-    id               INTEGER PRIMARY KEY AUTOINCREMENT,
-    upsolve_item_id  INTEGER NOT NULL,
-    hint_order       INTEGER NOT NULL CHECK (hint_order >= 1),
-    hint_type        TEXT NOT NULL CHECK (
-                     hint_type IN ('observation', 'key_idea', 'complexity', 'solution_outline')),
-    content          TEXT NOT NULL,
-    UNIQUE (upsolve_item_id, hint_order),
-    FOREIGN KEY (upsolve_item_id) REFERENCES upsolve_items(id) ON DELETE CASCADE
+-- Bank catatan pola / lemma / jebakan pribadi
+CREATE TABLE IF NOT EXISTS concept_notes (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    title           TEXT NOT NULL,
+    tag             TEXT NOT NULL,
+    category        TEXT NOT NULL CHECK (category IN ('pattern', 'lemma', 'pitfall', 'template')),
+    content_md      TEXT NOT NULL,
+    updated_at      TEXT NOT NULL
 );
 
-CREATE TABLE review_logs (
-    id                     INTEGER PRIMARY KEY AUTOINCREMENT,
-    upsolve_item_id        INTEGER NOT NULL,
-    reviewed_at            TEXT NOT NULL, -- ISO-8601 UTC
-    review_mode            TEXT NOT NULL CHECK (review_mode IN ('mental', 'full_code')),
-    quality_raw            INTEGER NOT NULL CHECK (quality_raw BETWEEN 0 AND 5),
-    quality_eff            INTEGER NOT NULL CHECK (quality_eff BETWEEN 0 AND 5),
-    hints_used             INTEGER NOT NULL DEFAULT 0 CHECK (hints_used >= 0),
-    used_solution_outline  INTEGER NOT NULL DEFAULT 0 CHECK (used_solution_outline IN (0, 1)),
-    solve_minutes          INTEGER CHECK (solve_minutes IS NULL OR solve_minutes >= 0),
-    prev_interval_days     REAL NOT NULL,
-    new_interval_days      REAL NOT NULL,
-    prev_ease_factor       REAL NOT NULL,
-    new_ease_factor        REAL NOT NULL,
-    notes                  TEXT NOT NULL DEFAULT '',
-    FOREIGN KEY (upsolve_item_id) REFERENCES upsolve_items(id) ON DELETE CASCADE
-);
-
-CREATE INDEX idx_upsolve_due ON upsolve_items(status, next_due_at);
-CREATE INDEX idx_problem_tags_tag ON problem_tags(tag);
-CREATE INDEX idx_subs_problem_verdict ON cf_submissions(problem_id, verdict, submitted_at DESC);
-CREATE INDEX idx_review_logs_item_time ON review_logs(upsolve_item_id, reviewed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_catalog_rating ON cf_catalog_problems(rating);
+CREATE INDEX IF NOT EXISTS idx_catalog_tags_tag ON cf_catalog_tags(tag);
+CREATE INDEX IF NOT EXISTS idx_recs_status_problem ON recommendations(status, contest_id, problem_index);
 ```
 
-> **Catatan migrasi PostgreSQL:** Ganti `INTEGER PRIMARY KEY AUTOINCREMENT` dengan `BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY`, `TEXT` (waktu) ke `TIMESTAMPTZ`, dan `used_solution_outline` ke `BOOLEAN`.
+---
 
-## 4. Algoritma Spaced Repetition: CP-SM2
+## 3. Spesifikasi Fitur Inti V2 + V3
 
-Modifikasi dari SM-2 agar cocok untuk soal pemrograman kompetitif:
+### 3.1 Keyboard Shortcuts ala Anki & Undo Aman
 
-1. **Skor Kualitas Mentah (`q_raw` 0–5):**
-   * `0`–`1`: Blank atau baru sadar setelah membuka ringkasan solusi.
-   * `2`: Buntu di observasi inti / gagal kasus utama.
-   * `3`: Menemukan arah utama, tetapi butuh 1 hint atau tergelincir *edge case*.
-   * `4`: Lancar tanpa hint dengan sedikit keraguan / minor debug.
-   * `5`: Paham bersih tanpa hint, termasuk kompleksitas dan jebakan.
+* **State Machine Kartu Review:** `THINKING` $\rightarrow$ `GRADING` $\rightarrow$ `SUBMITTING` $\rightarrow$ `UNDO_WINDOW` (~8 detik).
+* **Peta Shortcut:**
+  * `J` / `↓` dan `K` / `↑`: pindah kartu di antrean.
+  * `H`: buka 1 hint berikutnya (`observation` $\rightarrow$ `key_idea` $\rightarrow$ `complexity`).
+  * `Shift + H`: buka `solution_outline` **dengan konfirmasi dua langkah** (mencegah penalti $q_{\text{eff}} \le 1$ tak sengaja).
+  * `M`: toggle mode `mental` $\leftrightarrow$ `full_code`.
+  * `Space` / `Enter`: masuk fase `GRADING` dan tampilkan proyeksi interval tiap nilai `0–5`.
+  * `0`–`5`: submit skor kualitas mentah `q_raw` saat di fase `GRADING`.
+  * `E`: fokus editor `pitfall_note` / `root_cause`.
+  * `O`: buka URL soal asli di tab baru (`noopener,noreferrer`).
+  * `Z` atau `Ctrl/Cmd + Z`: Undo review terakhir.
+  * `?`: toggle modal bantuan shortcut; `Esc`: tutup modal / kembali ke `THINKING`.
+* **Guard Wajib:** abaikan `e.repeat === true` dan event saat fokus di `input`, `textarea`, `select`, atau `isContentEditable`.
+* **Preview & Undo Endpoint:**
+  * `GET /items/{id}/preview-intervals?review_mode=...&hints_used=...&used_solution_outline=...` memanggil `compute_next_review(..., use_fuzz=False)`.
+  * `POST /review-logs/{log_id}/undo` memvalidasi bahwa log adalah log aktif terbaru milik item terkait, memulihkan `upsolve_items` ke `prev_*`, dan mengisi `reverted_at`.
 
-2. **Penalti Hint Otomatis (`q_eff`):**
-   * `used_solution_outline == True` $\rightarrow q_{\text{eff}} = \min(q_{\text{raw}}, 1)$
-   * `hints_used >= 2` $\rightarrow q_{\text{eff}} = \min(q_{\text{raw}}, 2)$
-   * `hints_used == 1` $\rightarrow q_{\text{eff}} = \min(q_{\text{raw}}, 3)$
+### 3.2 Mesin Diagnosis Kelemahan (4 Lapisan) & Heatmap
 
-3. **Update Ease Factor (`EF`) & Interval (`I`):**
-   $$
-   EF' = \max\!\left(1.3,\; EF + \bigl(0.1 - (5 - q_{\text{eff}})\cdot(0.08 + (5 - q_{\text{eff}})\cdot 0.02)\bigr)\right)
-   $$
+Menggabungkan empat sinyal agar tidak bias oleh sampel kecil atau hanya soal review:
 
-   * **Lapse ($q_{\text{eff}} < 3$):** `repetitions = 0`, `lapses += 1`, interval `1` hari ($q_{\text{eff}} \le 1$) atau `2` hari ($q_{\text{eff}} = 2$).
-   * **Lulus ($q_{\text{eff}} \ge 3$):**
-     * `repetitions == 0`: base `3` hari untuk masalah konsep (`observation`, `algorithm_gap`, `math_proof`, atau kosong), atau `5` hari untuk ketelitian (`implementation`, `edge_case`). Tambah `+1` hari jika $q_{\text{eff}} = 5$ dan `lapses == 0`.
-     * `repetitions == 1`: `7` hari ($q_{\text{eff}} \ge 4$) atau `6` hari ($q_{\text{eff}} = 3$).
-     * `repetitions >= 2`: $I' = I \cdot EF' \cdot m_{\text{mode}}$ (`0.85` untuk `mental`, `1.15` untuk `full_code`).
-   * **Cap & Fuzzing:** Maksimal `180` hari; tambahkan fuzz acak `±10%` jika interval `>= 7` hari.
+1. **Mastery per `(tag, rating_band)`** dari `review_logs` (`reverted_at IS NULL`) dan `upsolve_items`.
+   * Band: `lt_1400`, `1400_1599`, `1600_1799`, `1800_1999`, `gte_2000`, `unrated`.
+   * Prior global $(L_0, D_0)$ dengan kekuatan $\alpha = 3$ (fallback $L_0 = 0.25, D_0 = 0.35$).
+   * Smoothed Lapse Rate: $\hat{L} = \frac{\text{lapses} + \alpha \cdot L_0}{\text{reviews} + \alpha}$.
+   * Smoothed Quality Deficit: $\hat{D} = \frac{\sum (5 - q_{\text{eff}}) / 5 + \alpha \cdot D_0}{\text{reviews} + \alpha}$.
+   * Backlog Pressure: $B = \min\!\left(1, \frac{\text{to\_upsolve}}{5}\right)$.
+   * Skor Kelemahan Komposit:
+     $$W = \text{round}\!\left(100 \cdot (0.45 \cdot \hat{L} + 0.30 \cdot \hat{D} + 0.25 \cdot B),\; 1\right)$$
+   * Flag `confidence`: `"none"`, `"low"` (`reviews < 3`), `"medium"` (`3–7`), `"high"` (`>= 8`).
+2. **Pola Eksekusi & Verdict** dari `cf_submissions`: rata-rata percobaan sebelum AC dan distribusi `passedTestCount` pada `WRONG_ANSWER` (test awal vs test tinggi).
+3. **Kecepatan Solve** dari `relativeTimeSeconds` khusus `CONTESTANT`, `VIRTUAL`, atau `OUT_OF_COMPETITION` (abaikan `PRACTICE` karena nilai sentinel besar).
+4. **Blind Spot & Coverage Gap** terhadap `cf_catalog_problems` di rentang `[R, R+300]`:
+   $$G(\text{tag}) = \max\!\left(0,\; 1 - \frac{\text{AC\_count}(\text{tag}, \text{band})}{\text{target\_count}(\text{tag})}\right) \cdot \text{tag\_freq\_weight}(\text{tag})$$
 
-4. **Prioritas Antrean Saat Overdue:**
-   $$
-   \text{Priority} = 2 \cdot \text{overdue\_days} + 1.5 \cdot \text{lapses} + \text{difficulty\_fit} + \text{priority\_boost}
-   $$
-   (`difficulty_fit = +2` jika rating soal berada di rentang `current_rating` s.d. `current_rating + 300`).
+### 3.3 Mesin Rekomendasi Soal (4 Slot Harian) & Explainability
 
-5. **Promosi `mastered`:** Disarankan otomatis jika `sr_repetitions >= 4`, `sr_interval_days >= 45`, dan sesi terakhir berupa `full_code` dengan $q_{\text{eff}} \ge 4$.
+* **Filter Keras:** belum AC di `cf_submissions`, belum ada di `upsolve_items` (kecuali slot SR), tidak berstatus `skipped`/`snoozed` aktif, dan berada di rentang rating aktif.
+* **Resep 4 Slot Harian:**
+  1. **SR & Micro-Upsolve** (1–2 soal): antrean CP-SM2.
+  2. **Weakness Attack** (1–2 soal, target `R` s.d. `R + 200`): menyerang sel dengan $W$ tertinggi.
+  3. **Speed & Cleanliness Drill** (1 soal, target `R - 200` s.d. `R`, timer 15–25 menit): tag dengan rasio WA tinggi.
+  4. **Blind Spot / Stretch** (0–1 soal, target `R + 100` s.d. `R + 300`): topik dengan Coverage Gap $G$ tinggi.
+* **Rumus Skor:**
+  $$S(p) = 0.40 \cdot \text{Weak}(p) + 0.25 \cdot \text{Fit}(p) + 0.20 \cdot \text{Gap}(p) + 0.15 \cdot \text{Quality}(p) - \text{RepeatPenalty}(p)$$
+  (Untuk slot `stretch`, bobot `Gap` dinaikkan menjadi `0.35` dan `Weak` menjadi `0.25`).
+* **Anti-Spoiler Tag:** setiap kartu rekomendasi menyembunyikan tag soal secara *default* dengan tombol toggle *"Lihat tag"*.
+* **Aksi Kartu:** *Mulai (Timer)*, *Masuk Antrean Upsolve*, *Reroll*, *Skip* (dengan alasan), dan *Snooze 7 hari*.
 
-### Referensi Implementasi Python (`sr.py`)
+### 3.4 Listener Competitive Companion
 
-```python
-from dataclasses import dataclass
-from datetime import datetime, timedelta
-import random
-from typing import Literal
+* Berjalan sebagai HTTP listener ringan di dalam `lifespan` FastAPI pada port `COMPANION_PORT` (default `27121`, dikontrol oleh `COMPANION_ENABLED=true`).
+* **Keamanan Lokal:** validasi peer loopback/host lokal, batasi payload `Content-Length <= 1 MB`, tolak header `Origin` yang diawali `http://` atau `https://` (hanya izinkan tanpa `Origin` atau `chrome-extension://`/`moz-extension://`).
+* **Multi-Platform Parser:** dukung Codeforces (`contest`, `problemset`, `gym`), AtCoder, CSES, TLX TOKI, dan fallback SHA-1 untuk platform lain.
+* **Idempotent Upsert:** cocokkan `(platform, external_id)`. Perbarui hanya metadata `NULL` (`time_limit_ms`, `memory_limit_mb`, `group_name`), jangan timpa state SR atau catatan.
+* **Real-Time UI:** broadcast event via SSE (`GET /integrations/companion/stream`) untuk refresh daftar soal otomatis dan tampilkan 1 toast terkelompok per `batch.id`.
 
-ReviewMode = Literal["mental", "full_code"]
+---
 
-@dataclass
-class SRState:
-    repetitions: int = 0
-    interval_days: float = 0.0
-    ease_factor: float = 2.5
-    lapses: int = 0
+## 4. Kontrak Endpoint API Baru (V2 + V3)
 
-@dataclass
-class SRResult:
-    state: SRState
-    quality_eff: int
-    next_due_at: datetime
-    suggest_mastered: bool
+| Method & Path | Peran |
+|---|---|
+| `GET /items/{id}/preview-intervals` | Proyeksi interval CP-SM2 tanpa fuzz untuk skor `0–5` |
+| `POST /review-logs/{log_id}/undo` | Undo review terakhir (append-only, isi `reverted_at`) |
+| `GET /analytics/weakness-heatmap` | Matriks `tag × rating_band` dengan Empirical Bayes smoothing |
+| `GET /analytics/diagnostics` | Pola verdict/`passedTestCount`, median waktu solve kontes, & Coverage Gap |
+| `POST /catalog/sync` | Fetch & cache `problemset.problems` (TTL 24 jam, batch `executemany`) |
+| `POST /recommendations/generate` | Generate resep 4 slot harian beserta `reasons_json` |
+| `POST /recommendations/{id}/action` | Aksi `accept`, `skip`, `snooze`, atau `reroll` |
+| `POST /sessions` & `GET /sessions` | Buat/lihat sesi *Speed Drill* atau *Mini-Mashup* (2–4 soal + timer) |
+| `GET /integrations/companion/status` | Status port listener aktif dan waktu tangkapan terakhir |
+| `GET /integrations/companion/stream` | SSE stream untuk notifikasi *batch* dari Competitive Companion |
+| `GET/POST/PUT/DELETE /notes` | CRUD `concept_notes` dengan pencarian per tag/kategori |
 
-def apply_hint_penalty(
-    quality_raw: int, hints_used: int, used_solution_outline: bool
-) -> int:
-    q = quality_raw
-    if used_solution_outline:
-        q = min(q, 1)
-    elif hints_used >= 2:
-        q = min(q, 2)
-    elif hints_used == 1:
-        q = min(q, 3)
-    return q
+---
 
-def compute_next_review(
-    state: SRState,
-    quality_raw: int,
-    review_mode: ReviewMode,
-    root_cause: str | None,
-    hints_used: int = 0,
-    used_solution_outline: bool = False,
-    now: datetime | None = None,
-    use_fuzz: bool = True,
-    max_interval_days: int = 180,
-) -> SRResult:
-    now = now or datetime.utcnow()
-    q_eff = apply_hint_penalty(quality_raw, hints_used, used_solution_outline)
+## 5. Arsitektur Navigasi Frontend (5 Tab Dark Mode)
 
-    delta = 0.1 - (5 - q_eff) * (0.08 + (5 - q_eff) * 0.02)
-    new_ef = max(1.3, round(state.ease_factor + delta, 4))
+1. **Today:** progress `current_rating -> target_rating`, resep harian 4 slot, streak latihan, tombol *Sync Now* (+ *Sync Catalog*).
+2. **Diagnose:** heatmap `tag × rating_band` (CSS Grid + drawer drill-down), grafik pola verdict/`passedTestCount`, median waktu solve, dan daftar *Blind Spot*.
+3. **Recommend:** rekomendasi soal *explainable*, toggle sembunyikan tag, tombol *Skip/Snooze/Reroll*, dan **Mini-Mashup Generator**.
+4. **Review Queue:** kartu CP-SM2 ala Anki dengan `useReviewHotkeys`, hint bertingkat tertutup, preview interval, dan toast Undo.
+5. **Notes & Log:** bank `concept_notes` (pencarian teks & tag) serta log evaluasi *virtual contest* / `training_sessions`.
 
-    if q_eff < 3:
-        new_reps = 0
-        new_lapses = state.lapses + 1
-        new_interval = 1.0 if q_eff <= 1 else 2.0
-    else:
-        new_lapses = state.lapses
-        if state.repetitions == 0:
-            base = 5 if root_cause in {"implementation", "edge_case"} else 3
-            if q_eff == 5 and state.lapses == 0:
-                base += 1
-            new_interval = float(base)
-        elif state.repetitions == 1:
-            new_interval = 7.0 if q_eff >= 4 else 6.0
-        else:
-            mode_mult = 1.15 if review_mode == "full_code" else 0.85
-            new_interval = max(1.0, state.interval_days * new_ef * mode_mult)
-        new_reps = state.repetitions + 1
-
-    if use_fuzz and new_interval >= 7:
-        new_interval *= random.uniform(0.9, 1.1)
-
-    new_interval = float(min(max_interval_days, max(1, round(new_interval))))
-    new_state = SRState(
-        repetitions=new_reps,
-        interval_days=new_interval,
-        ease_factor=new_ef,
-        lapses=new_lapses,
-    )
-    suggest_mastered = (
-        new_reps >= 4
-        and new_interval >= 45
-        and review_mode == "full_code"
-        and q_eff >= 4
-    )
-    return SRResult(
-        state=new_state,
-        quality_eff=q_eff,
-        next_due_at=now + timedelta(days=new_interval),
-        suggest_mastered=suggest_mastered,
-    )
-```
-
-## 5. Integrasi Codeforces API & Edge Cases
-
-* **Endpoint:**
-  * `https://codeforces.com/api/user.status?handle={handle}&from=1&count=100`
-  * `https://codeforces.com/api/user.rating?handle={handle}`
-* **Rate limit:** Maksimal 1 request per 2 detik; gunakan tombol *Sync Now* manual + cooldown di backend. Pagination berhenti saat `submission["id"] <= last_submission_id`.
-* **Filter `participantType`:** Prioritaskan `CONTESTANT`, `OUT_OF_COMPETITION`, `VIRTUAL` untuk `auto_contest`; pisahkan `PRACTICE` sebagai `auto_practice`. Abaikan `MANAGER` dan `SPECTATOR`.
-* **Unrated problems:** `problem.rating` bisa bernilai `None`; simpan `NULL` dan perbarui pada sync berikutnya bila sudah tersedia.
-* **Auto-detect AC ulang:** Saat menemukan verdict `OK` baru untuk soal `to_upsolve`/`reviewing`, isi `first_ac_at` dan tampilkan prompt untuk mencatat sesi review `full_code`.
+---
 
 ## 6. Rencana Implementasi (Vertical Slices)
 
-Setiap slice menembus seluruh lapisan (Database $\rightarrow$ Backend API $\rightarrow$ Frontend UI) sehingga di akhir tiap slice aplikasi selalu dalam kondisi **jalan, bisa dites langsung, dan siap di-*commit*** ke Git.
+Eksekusi satu slice per sesi di Google Antigravity; lakukan `git commit` setelah setiap slice lulus `pytest` dan `npm run build`.
 
-### Slice 1 — Tambah & Lihat Soal Manual
-**Tujuan:** Aplikasi sudah bisa dipakai untuk mencatat soal lewat URL Codeforces dan melihat daftarnya di browser.
+### Slice V2.1 — Keyboard Shortcuts, Preview Interval & Undo
+* **DB:** Tambah kolom `prev_*` dan `reverted_at` pada `review_logs`.
+* **Backend:** Endpoint `GET /items/{id}/preview-intervals` dan `POST /review-logs/{log_id}/undo`.
+* **Frontend:** Hook `useReviewHotkeys.ts`, konfirmasi dua langkah `Shift + H`, preview interval pada tombol `0–5`, toast Undo `8 detik`, dan modal cheat sheet `?`.
+* **Verifikasi:** Tes `pytest` untuk undo (state `upsolve_items` kembali persis & log kedua tidak boleh meng-undo log yang sudah di-undo); lakukan review via keyboard tanpa mouse di UI.
 
-* **Database:**
-  * Setup SQLite (`PRAGMA foreign_keys = ON`) dengan tabel `problems` dan `upsolve_items`.
-* **Backend (FastAPI):**
-  * `GET /health` untuk cek koneksi DB.
-  * `POST /items` — parsing URL soal Codeforces (`/contest/{id}/problem/{idx}` atau `/problemset/problem/{id}/{idx}`), simpan ke `problems` + `upsolve_items` (`source = 'manual'`, `status = 'to_upsolve'`).
-  * `GET /items` — daftar soal tersimpan (diurutkan terbaru dulu).
-* **Frontend (React + Vite + Tailwind):**
-  * Layout dasar *dark mode* aksen hijau.
-  * Form *Quick-Add* (input URL, nama soal opsional, rating opsional, dropdown `root_cause`, dan `pitfall_note`).
-  * Daftar soal sederhana yang menampilkan badge status, rating, dan tautan eksternal ke soal.
-* **Verifikasi Slice 1:**
-  * Tambah 1 soal dari UI $\rightarrow$ muncul di daftar $\rightarrow$ refresh browser $\rightarrow$ data tetap tersimpan di SQLite.
-  * Tes backend (`pytest`) untuk validasi URL salah dan pencegahan duplikat `(contest_id, problem_index)`.
+### Slice V2.2 — Heatmap Kelemahan per Tag (Matrix × Rating Band)
+* **Backend:** Query CTE `GET /analytics/weakness-heatmap` dengan Empirical Bayes smoothing ($\alpha = 3$) dan `confidence` flag.
+* **Frontend:** Grid warna Tailwind *dark mode* (border dashed untuk `low confidence`) + drawer drill-down berisi distribusi `root_cause`, daftar soal, dan tombol *"Latih 1 soal dari sel ini"*.
+* **Verifikasi:** Tes `pytest` untuk sampel kecil vs besar & penanganan `reverted_at IS NOT NULL`; verifikasi filter `window_days` di UI.
 
-### Slice 2 — Auto-Sync dari Codeforces API
-**Tujuan:** Mengisi antrean `to_upsolve` secara otomatis dari riwayat submission Codeforces tanpa input manual satu per satu.
+### Slice V2.3 — Listener Competitive Companion (Multi-Platform)
+* **DB:** Backup DB, aktifkan WAL mode, migrasi rebuild `problems` (multi-platform) dan `upsolve_items` (`source = 'companion'`).
+* **Backend:** Parser URL multi-platform, HTTP listener di `lifespan` FastAPI (validasi `Origin` & batas 1 MB), SSE stream `/integrations/companion/stream`, dan `/integrations/companion/status`.
+* **Frontend:** Indikator status listener di header + listener SSE untuk auto-refresh dan 1 toast per `batch.id`.
+* **Verifikasi:** Tes `pytest` parser CF/Gym/AtCoder/CSES/TLX + penolakan `Origin: https://evil.com`; uji kirim payload batch lokal via `curl`/ekstensi.
 
-* **Database:**
-  * Tambah tabel `sync_state`, `cf_submissions`, dan `problem_tags`.
-* **Backend (FastAPI):**
-  * `POST /sync` — memanggil `user.status` & `user.rating` secara *incremental* (berhenti di `submission_id <= last_submission_id`).
-  * Pisahkan `CONTESTANT` / `OUT_OF_COMPETITION` / `VIRTUAL` sebagai `auto_contest` dan `PRACTICE` sebagai `auto_practice`. Abaikan `MANAGER`/`SPECTATOR`.
-  * Perbarui `rating` jika sebelumnya `NULL`.
-  * Jika ditemukan verdict `OK` baru untuk soal `to_upsolve`/`reviewing`, isi `first_ac_at`.
-  * Terapkan cooldown singkat agar aman terhadap rate limit Codeforces (1 req / 2 detik).
-* **Frontend (React):**
-  * Input handle Codeforces & tombol **Sync Now** di header, lengkap dengan indikator loading dan timestamp `last_synced_at`.
-  * Badge khusus pada kartu soal jika `first_ac_at` baru terisi (*"Baru saja AC — siap dicatat sebagai review"*).
-* **Verifikasi Slice 2:**
-  * Unit test `pytest` dengan *mock response* Codeforces API (menguji `rating = None`, duplikat submission, dan deteksi AC ulang).
-  * Klik *Sync Now* di UI $\rightarrow$ soal kontes yang belum AC otomatis masuk ke daftar.
+### Slice V3.1 — Cache Katalog Codeforces & 4-Layer Diagnostics
+* **DB:** Buat `cf_catalog_problems`, `cf_catalog_tags`; tambah `target_rating`, `last_catalog_synced_at`, `relative_time_seconds`, dan `passed_test_count`.
+* **Backend:** `POST /catalog/sync` (`problemset.problems`, TTL 24 jam, `executemany`), perluas `POST /sync` untuk menyimpan `relative_time_seconds` & `passed_test_count`, dan endpoint `GET /analytics/diagnostics`.
+* **Frontend:** Lengkapi tab **Diagnose** dengan panel pola verdict/`passedTestCount`, median waktu solve kontes, dan daftar *Blind Spot*.
+* **Verifikasi:** Tes `pytest` filter sentinel `PRACTICE` dan kalkulasi Coverage Gap; pastikan enrichment otomatis mengisi `rating` & `tags` soal CF dari Companion.
 
-### Slice 3 — Sesi Review, Hint Bertingkat & CP-SM2
-**Tujuan:** Fitur inti *spaced repetition* berjalan penuh dari penyimpanan hint hingga penjadwalan ulang otomatis.
+### Slice V3.2 — Smart Recommender (4 Slot) & Tab Today
+* **DB:** Buat tabel `recommendations`.
+* **Backend:** Modul `recommender.py` (skor $S(p)$ + `pick_top_diverse`), `POST /recommendations/generate`, dan `POST /recommendations/{id}/action`.
+* **Frontend:** Tab **Today** (resep 4 slot harian + progress rating) dan tab **Recommend** (kartu *explainable*, tag tersembunyi default, aksi `accept`/`skip`/`snooze`/`reroll`).
+* **Verifikasi:** Tes `pytest` filter keras (tidak menyarankan soal AC/skipped/snoozed) dan keragaman tag; pastikan alasan tampil jelas di UI.
 
-* **Database:**
-  * Tambah tabel `problem_hints` dan `review_logs`.
-* **Backend (FastAPI):**
-  * Modul `sr.py` (CP-SM2) sesuai referensi di Bagian 4.
-  * CRUD hint bertingkat: `GET /items/{id}/hints`, `POST /items/{id}/hints`, `DELETE /hints/{hint_id}`.
-  * `GET /queue` — mengembalikan soal jatuh tempo (`next_due_at <= now`) yang diurutkan memakai rumus *Priority* dan dibatasi `daily_review_cap` (default `3`).
-  * `POST /items/{id}/review` — hitung `q_eff` & `next_due_at`, update `upsolve_items`, simpan histori *append-only* ke `review_logs`, serta kembalikan `suggest_mastered` bila memenuhi syarat.
-* **Frontend (React):**
-  * Tab/halaman **Daily Queue** (menampilkan sisa kuota harian, misal `2 / 3 soal`).
-  * Kartu review dengan **hint bertingkat tertutup (collapsed)** yang dibuka satu per satu sambil menghitung `hints_used` dan `used_solution_outline` otomatis.
-  * Pilihan mode (`mental` / `full_code`), tombol skor kualitas `0–5`, input `solve_minutes` opsional, dan catatan review singkat.
-  * Form kecil untuk menambah/mengedit hint pada setiap soal.
-* **Verifikasi Slice 3:**
-  * Unit test `pytest` untuk `sr.py` (penalti 1 hint, 2 hint, `solution_outline`, *lapse*, base interval berdasarkan `root_cause`, dan `suggest_mastered`).
-  * Lakukan 1 sesi review dari UI $\rightarrow$ soal keluar dari antrean hari ini, `next_due_at` bergeser, dan 1 baris baru tercatat di `review_logs`.
+### Slice V3.3 — Mini-Mashup Generator & Timer Sesi
+* **DB:** Buat tabel `training_sessions`.
+* **Backend:** `POST /sessions` (pilih 2–4 soal terarah dari tag lemah atau target rating), `GET /sessions`, dan endpoint resolve/auto-check AC via `cf_submissions`.
+* **Frontend:** Modal/panel **Mini-Mashup Generator** dengan countdown timer, checklist solve, dan form refleksi akhir.
+* **Verifikasi:** Buat 1 sesi *speed drill* 20 menit di UI, jalankan timer, simpan refleksi, dan pastikan muncul di riwayat sesi.
 
-### Slice 4 — Filter & Ringkasan Kelemahan
-**Tujuan:** Memudahkan evaluasi pola kesalahan dan memilih soal latihan di luar antrean harian.
-
-* **Backend (FastAPI):**
-  * Perluas `GET /items` dengan query filter: `status`, `source`, `root_cause`, `tag`, `min_rating`, dan `max_rating`.
-  * `GET /analytics/summary` — agregasi jumlah soal per `root_cause`, jumlah soal belum selesai per `tag`, dan total review 7 hari terakhir dari `review_logs`.
-* **Frontend (React):**
-  * Filter bar ringkas di halaman daftar soal.
-  * Panel ringkasan mini di dashboard: distribusi `root_cause` dan top tag yang paling sering gagal (*upsolve* tertumpuk / *lapses* tinggi).
-* **Verifikasi Slice 4:**
-  * Kombinasikan filter tag + `root_cause` + rentang rating di UI dan pastikan hasil sesuai data di SQLite.
-  * Pastikan `npm run build` dan seluruh `pytest` lulus tanpa error.
+### Slice V3.4 — Concept Notes & Contest Log
+* **DB:** Buat tabel `concept_notes`.
+* **Backend:** CRUD `/notes` dengan filter pencarian teks, `tag`, dan `category`.
+* **Frontend:** Tab **Notes & Log** yang menyatukan bank catatan pola/lemma/pitfall dengan riwayat `training_sessions`.
+* **Verifikasi:** Tambah catatan `pitfall` baru, cari berdasarkan tag, lalu pastikan `pytest` dan `npm run build` lulus tanpa error.
