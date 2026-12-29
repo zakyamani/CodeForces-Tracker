@@ -15,6 +15,8 @@ import type {
   NoteCategory,
   ProblemHint,
   RatingBand,
+  RatingPrediction,
+  RecentContest,
   RecommendationAction,
   RecommendationActionResponse,
   RecommendationListResponse,
@@ -80,6 +82,31 @@ export async function fetchUpcomingContests(
     throw new ApiError(await parseErrorMessage(response), response.status);
   }
   return response.json() as Promise<UpcomingContestsResponse>;
+}
+
+export async function fetchPredictorContests(limit = 15): Promise<RecentContest[]> {
+  const response = await fetch(`${API_BASE}/rating-predictor/contests?limit=${limit}`);
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<RecentContest[]>;
+}
+
+export async function predictRating(
+  contestId: number,
+  handle: string
+): Promise<RatingPrediction> {
+  const params = new URLSearchParams({
+    contest_id: String(contestId),
+    handle: handle.trim(),
+  });
+  const response = await fetch(
+    `${API_BASE}/rating-predictor/predict?${params.toString()}`
+  );
+  if (!response.ok) {
+    throw new ApiError(await parseErrorMessage(response), response.status);
+  }
+  return response.json() as Promise<RatingPrediction>;
 }
 
 export async function fetchCompanionStatus(): Promise<CompanionStatus> {

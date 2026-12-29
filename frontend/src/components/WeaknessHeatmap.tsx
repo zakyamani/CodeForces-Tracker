@@ -49,10 +49,10 @@ function verdictBadgeClass(verdict: DominantVerdict): string {
 
 type WeaknessTier = "weak" | "needs_work" | "average" | "strong";
 
-function getWeaknessTier(score: number): WeaknessTier {
-  if (score >= 30) return "weak";
-  if (score >= 18) return "needs_work";
-  if (score >= 10) return "average";
+function getWeaknessTier(relativeScore: number): WeaknessTier {
+  if (relativeScore >= 57) return "weak";
+  if (relativeScore >= 52.5) return "needs_work";
+  if (relativeScore >= 47.5) return "average";
   return "strong";
 }
 
@@ -95,8 +95,8 @@ function cellColorClass(cell: SubmissionHeatmapCell, metric: HeatmapMetric): str
     if (val >= 2) return "bg-amber-950/85 text-amber-200 hover:bg-amber-900/85";
     return "bg-surface-elevated text-ink-primary hover:bg-border-subtle";
   }
-  // Default: weakness score (4-tier distinct palette)
-  const tier = getWeaknessTier(cell.weakness_score);
+  // Default: rating-normalized relative weakness (50 = your band baseline)
+  const tier = getWeaknessTier(cell.relative_weakness);
   if (tier === "weak") return "bg-red-950/90 text-red-100 hover:bg-red-900/90";
   if (tier === "needs_work") return "bg-amber-950/85 text-amber-100 hover:bg-amber-900/85";
   if (tier === "average") return "bg-surface-elevated text-ink-primary hover:bg-border-subtle";
@@ -111,7 +111,7 @@ function cellBorderClass(cell: SubmissionHeatmapCell, metric: HeatmapMetric): st
     if (cell.solve_rate_pct < 90) return `${dash} border-border-strong`;
     return `${dash} border-emerald-500/70`;
   }
-  const tier = getWeaknessTier(cell.weakness_score);
+  const tier = getWeaknessTier(cell.relative_weakness);
   if (tier === "weak") return `${dash} border-red-500/80`;
   if (tier === "needs_work") return `${dash} border-amber-500/75`;
   if (tier === "average") return `${dash} border-border-strong`;
@@ -133,7 +133,7 @@ function formatMetricValue(cell: SubmissionHeatmapCell, metric: HeatmapMetric): 
     case "mle":
       return `${cell.mle_cnt}`;
     default:
-      return cell.weakness_score.toFixed(1);
+      return cell.relative_weakness.toFixed(0);
   }
 }
 
@@ -204,37 +204,42 @@ export function WeaknessHeatmap({
     return map;
   }, [data]);
 
-  const topWeakCells = useMemo(() => {
-    if (!data) return [];
-    return [...data.cells]
-      .sort((a, b) => b.weakness_score - a.weakness_score)
+  const tagSummaryMap = useMemo(() => {
+    const map = new Map<string, SubmissionHeatmapResponse["tag_summaries"][number]>();
+    if (data?.tag_summaries) {
+      for (const s of data.tag_summaries) {
+        map.set(s.tag, s);
+      }
+    }
+    return map;
+  }, [data]);
+
+  const weakestTags = useMemo(() => {
+    if (!data?.tag_summaries) return [];
+    const reliable = data.tag_summaries.filter((s) => s.attempted >= 3);
+    const pool = reliable.length >= 4 ? reliable : data.tag_summaries;
+    return [...pool]
+      .sort((a, b) => b.relative_score - a.relative_score)
       .slice(0, 4);
   }, [data]);
 
-  const strongestCells = useMemo(() => {
-    if (!data) return [];
-    const reliable = data.cells.filter((c) => c.attempted >= 3);
-    const pool = reliable.length > 0 ? reliable : data.cells;
+  const strongestTags = useMemo(() => {
+    if (!data?.tag_summaries) return [];
+    const reliable = data.tag_summaries.filter((s) => s.attempted >= 3);
+    const pool = reliable.length >= 4 ? reliable : data.tag_summaries;
     return [...pool]
-      .sort((a, b) => a.weakness_score - b.weakness_score)
+      .sort((a, b) => a.relative_score - b.relative_score)
       .slice(0, 4);
   }, [data]);
 
   const sortedTags = useMemo(() => {
     if (!data) return [];
-    const maxScoreByTag = new Map<string, number>();
-    for (const cell of data.cells) {
-      const prev = maxScoreByTag.get(cell.tag) ?? -1;
-      if (cell.weakness_score > prev) {
-        maxScoreByTag.set(cell.tag, cell.weakness_score);
-      }
-    }
-    const ordered = [...data.tags].sort(
-      (a, b) => (maxScoreByTag.get(b) ?? 0) - (maxScoreByTag.get(a) ?? 0)
-    );
-    if (!weakOnly) return ordered;
-    return ordered.filter((tag) => (maxScoreByTag.get(tag) ?? 0) >= 18);
-  }, [data, weakOnly]);
+    if (!weakOnly) return data.tags;
+    return data.tags.filter((tag) => {
+      const summary = tagSummaryMap.get(tag);
+      return summary ? summary.relative_score >= 52.5 : false;
+    });
+  }, [data, weakOnly, tagSummaryMap]);
 
   async function openCell(cell: SubmissionHeatmapCell) {
     setSelectedCell(cell);
@@ -459,53 +464,53 @@ export function WeaknessHeatmap({
 
       {!loading && !error && data && data.tags.length > 0 && (
         <div className="space-y-4">
-          {/* Minimal Inline Summary: Weakest vs Strongest */}
+          {/* Minimal Inline Summary: Weakest vs Strongest Categories */}
           <div className="grid grid-cols-1 gap-4 rounded-lg border border-border-subtle bg-surface p-4 lg:grid-cols-2">
             <div>
               <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-red-300">
-                Weakest
+                Weakest Categories
               </span>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {topWeakCells.map((cell) => (
-                  <button
-                    key={`${cell.tag}-${cell.rating_band}`}
-                    type="button"
-                    onClick={() => void openCell(cell)}
-                    className="inline-flex min-h-9 items-center gap-2 rounded-md border border-red-500/35 bg-red-950/30 px-2.5 py-1 font-mono text-xs transition-colors hover:border-red-400/70"
-                  >
-                    <span className="text-ink-primary">{cell.tag}</span>
-                    <span className="text-ink-muted">
-                      {RATING_BAND_LABELS[cell.rating_band]}
-                    </span>
-                    <span className="font-semibold tabular-nums text-red-300">
-                      {cell.weakness_score.toFixed(1)}
-                    </span>
-                  </button>
-                ))}
+                {weakestTags.map((summary) => {
+                  const targetCell = cellMap.get(`${summary.tag}::${summary.weakest_band}`);
+                  return (
+                    <button
+                      key={summary.tag}
+                      type="button"
+                      onClick={() => targetCell && void openCell(targetCell)}
+                      className="inline-flex min-h-9 items-center gap-2 rounded-md border border-red-500/35 bg-red-950/30 px-2.5 py-1 font-mono text-xs transition-colors hover:border-red-400/70"
+                    >
+                      <span className="text-ink-primary">{summary.tag}</span>
+                      <span className="text-ink-muted">
+                        {summary.solved}/{summary.attempted}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
             <div className="border-t border-border-subtle pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
               <span className="font-mono text-[11px] font-medium uppercase tracking-wider text-emerald-300">
-                Strongest
+                Strongest Categories
               </span>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {strongestCells.map((cell) => (
-                  <button
-                    key={`${cell.tag}-${cell.rating_band}`}
-                    type="button"
-                    onClick={() => void openCell(cell)}
-                    className="inline-flex min-h-9 items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-950/25 px-2.5 py-1 font-mono text-xs transition-colors hover:border-emerald-400/65"
-                  >
-                    <span className="text-ink-primary">{cell.tag}</span>
-                    <span className="text-ink-muted">
-                      {RATING_BAND_LABELS[cell.rating_band]}
-                    </span>
-                    <span className="font-semibold tabular-nums text-emerald-300">
-                      {cell.weakness_score.toFixed(1)}
-                    </span>
-                  </button>
-                ))}
+                {strongestTags.map((summary) => {
+                  const targetCell = cellMap.get(`${summary.tag}::${summary.weakest_band}`);
+                  return (
+                    <button
+                      key={summary.tag}
+                      type="button"
+                      onClick={() => targetCell && void openCell(targetCell)}
+                      className="inline-flex min-h-9 items-center gap-2 rounded-md border border-emerald-500/30 bg-emerald-950/25 px-2.5 py-1 font-mono text-xs transition-colors hover:border-emerald-400/65"
+                    >
+                      <span className="text-ink-primary">{summary.tag}</span>
+                      <span className="text-ink-muted">
+                        {summary.solved}/{summary.attempted}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -584,11 +589,8 @@ export function WeaknessHeatmap({
                 {/* Matrix Rows */}
                 <div className="space-y-2">
                   {sortedTags.map((tag) => {
-                    const rowMax = data.rating_bands.reduce((max, b) => {
-                      const c = cellMap.get(`${tag}::${b}`);
-                      return c ? Math.max(max, c.weakness_score) : max;
-                    }, 0);
-                    const rowTier = getWeaknessTier(rowMax);
+                    const summary = tagSummaryMap.get(tag);
+                    const rowTier = getWeaknessTier(summary?.relative_score ?? 50);
                     const dotColor =
                       rowTier === "weak"
                         ? "bg-red-500"
@@ -605,7 +607,7 @@ export function WeaknessHeatmap({
                       >
                         <div
                           className="flex min-w-0 items-center gap-2 px-2 font-mono text-xs font-medium text-ink-primary"
-                          title={`${tag} (max weakness ${rowMax.toFixed(1)} - ${weaknessTierLabel(rowTier)})`}
+                          title={`${tag} (${weaknessTierLabel(rowTier)})`}
                         >
                           <span
                             aria-hidden="true"
@@ -626,7 +628,7 @@ export function WeaknessHeatmap({
                               </div>
                             );
                           }
-                          const cellTier = getWeaknessTier(cell.weakness_score);
+                          const cellTier = getWeaknessTier(cell.relative_weakness);
                           return (
                             <button
                               key={band}
@@ -639,7 +641,7 @@ export function WeaknessHeatmap({
                                 cell,
                                 metric
                               )} ${cellBorderClass(cell, metric)}`}
-                              title={`${tag} (${RATING_BAND_LABELS[band]}): ${weaknessTierLabel(cellTier)} · W=${cell.weakness_score}, ${cell.solved}/${cell.attempted} solved, WA=${cell.wa_cnt}, TLE=${cell.tle_cnt}, RE=${cell.re_cnt}, MLE=${cell.mle_cnt}`}
+                              title={`${tag} (${RATING_BAND_LABELS[band]}): ${weaknessTierLabel(cellTier)}, ${cell.solved}/${cell.attempted} solved, WA=${cell.wa_cnt}, TLE=${cell.tle_cnt}, RE=${cell.re_cnt}, MLE=${cell.mle_cnt}`}
                             >
                               <span className="text-sm font-semibold tabular-nums">
                                 {formatMetricValue(cell, metric)}

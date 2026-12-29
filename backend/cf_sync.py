@@ -143,6 +143,37 @@ class CodeforcesClient:
         )
         return result if isinstance(result, list) else []
 
+    def fetch_contest_standings(
+        self, contest_id: int, *, show_unofficial: bool = False
+    ) -> dict[str, Any]:
+        # Codeforces API requires anonymous contest.standings calls to pass ONLY contestId
+        # (official standings are returned by default).
+        params: dict[str, Any] = {"contestId": contest_id}
+        if show_unofficial:
+            params["showUnofficial"] = "true"
+        result = self._request("contest.standings", params)
+        return result if isinstance(result, dict) else {"contest": {}, "rows": []}
+
+    def fetch_rated_list(self, *, active_only: bool = True) -> list[dict[str, Any]]:
+        result = self._request(
+            "user.ratedList",
+            {
+                "activeOnly": "true" if active_only else "false",
+                "includeRetired": "false",
+            },
+        )
+        return result if isinstance(result, list) else []
+
+    def fetch_user_info(self, handle: str) -> dict[str, Any] | None:
+        result = self._request("user.info", {"handles": handle})
+        if isinstance(result, list) and result:
+            return result[0]
+        return None
+
+    def fetch_contest_rating_changes(self, contest_id: int) -> list[dict[str, Any]]:
+        result = self._request("contest.ratingChanges", {"contestId": contest_id})
+        return result if isinstance(result, list) else []
+
 
 _UPCOMING_CONTESTS_TTL_SECONDS = 600.0
 _upcoming_contests_cache: dict[str, Any] = {

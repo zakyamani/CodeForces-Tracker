@@ -305,8 +305,19 @@ class SubmissionHeatmapCell(BaseModel):
     smoothed_error: float
     weakness_score: float
     submission_weakness_score: float
+    relative_weakness: float = 50.0
     dominant_verdict: DominantVerdict | None
     confidence: Literal["low", "medium", "high"]
+
+
+class TagWeaknessSummary(BaseModel):
+    tag: str
+    relative_score: float
+    solved: int
+    attempted: int
+    solve_rate_pct: float
+    dominant_verdict: DominantVerdict | None
+    weakest_band: RatingBand
 
 
 class SubmissionHeatmapResponse(BaseModel):
@@ -321,6 +332,7 @@ class SubmissionHeatmapResponse(BaseModel):
     total_solved_unique: int
     rating_bands: list[RatingBand]
     tags: list[str]
+    tag_summaries: list[TagWeaknessSummary] = []
     cells: list[SubmissionHeatmapCell]
 
 
@@ -582,3 +594,42 @@ class UpcomingContestsResponse(BaseModel):
     contests: list[UpcomingContestResponse]
     cached: bool
     fetched_at: str
+
+
+class RecentContestResponse(BaseModel):
+    id: int
+    name: str
+    phase: str
+    start_time_seconds: int
+    start_time_iso: str
+    duration_seconds: int
+    url: str
+
+
+class NearbyRatingPrediction(BaseModel):
+    rank: int
+    handle: str
+    points: float
+    old_rating: int
+    predicted_delta: int
+    predicted_new_rating: int
+    is_target: bool
+
+
+class RatingPredictionResponse(BaseModel):
+    contest_id: int
+    contest_name: str
+    phase: str
+    handle: str
+    rank: int
+    points: float
+    penalty: int
+    total_participants: int
+    old_rating: int
+    predicted_delta: int
+    predicted_new_rating: int
+    seed: float
+    performance: int
+    is_new_user: bool
+    is_official: bool = False
+    nearby_standings: list[NearbyRatingPrediction]

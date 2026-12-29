@@ -20,6 +20,7 @@ from .cf_sync import (
 )
 from .companion import CompanionEventHub, CompanionListenerManager
 from .db import get_connection, init_db
+from .rating_predictor import list_recent_contests, predict_contest_rating
 from .recommender import (
     act_on_recommendation,
     generate_daily_recommendations,
@@ -49,6 +50,8 @@ from .schemas import (
     NoteCategory,
     QueueItemResponse,
     RatingBand,
+    RatingPredictionResponse,
+    RecentContestResponse,
     RecommendationActionRequest,
     RecommendationActionResponse,
     RecommendationListResponse,
@@ -66,6 +69,7 @@ from .schemas import (
     SyncRequest,
     SyncResponse,
     SyncStateResponse,
+    TagWeaknessSummary,
     TrainingSessionResponse,
     UndoReviewResponse,
     UpcomingContestsResponse,
@@ -737,7 +741,6 @@ def get_submission_heatmap(
             total_solved_unique = 0
 
         cells: list[SubmissionHeatmapCell] = []
-        tag_rank: dict[str, tuple[float, int]] = {}
 
         for row in rows:
             tag = str(row["tag"])
@@ -770,17 +773,81 @@ def get_submission_heatmap(
                     smoothed_error=float(row["smoothed_error"]),
                     weakness_score=effective_score,
                     submission_weakness_score=sub_score,
+                    relative_weakness=50.0,
                     dominant_verdict=_dominant_verdict(wa_cnt, tle_cnt, re_cnt, mle_cnt),  # type: ignore[arg-type]
                     confidence=str(row["confidence"]),  # type: ignore[arg-type]
                 )
             )
-            prev_max, prev_att = tag_rank.get(tag, (0.0, 0))
-            tag_rank[tag] = (max(prev_max, effective_score), prev_att + attempted)
 
-        sorted_tags = sorted(
-            tag_rank.keys(),
-            key=lambda t: (-tag_rank[t][0], -tag_rank[t][1], t),
-        )
+        # Compute rating-band baselines so high-rating bands aren't penalized as "weak"
+        # and low-rating bands aren't inflated as "strong".
+        band_weighted_sum: dict[str, float] = {}
+        band_weight_total: dict[str, int] = {}
+        for cell in cells:
+            band_weighted_sum[cell.rating_band] = (
+                band_weighted_sum.get(cell.rating_band, 0.0)
+                + cell.weakness_score * cell.attempted
+            )
+            band_weight_total[cell.rating_band] = (
+                band_weight_total.get(cell.rating_band, 0) + cell.attempted
+            )
+
+        band_baseline = {
+            band: band_weighted_sum[band] / max(1, band_weight_total[band])
+            for band in band_weighted_sum
+        }
+
+        tag_groups: dict[str, list[SubmissionHeatmapCell]] = {}
+        for cell in cells:
+            baseline = band_baseline.get(cell.rating_band, cell.weakness_score)
+            delta = cell.weakness_score - baseline
+            shrink = cell.attempted / (cell.attempted + 2.0)
+            rel_cell = max(0.0, min(100.0, 50.0 + shrink * delta * 2.2))
+            cell.relative_weakness = round(rel_cell, 1)
+            tag_groups.setdefault(cell.tag, []).append(cell)
+
+        tag_summaries: list[TagWeaknessSummary] = []
+        for tag, tag_cells in tag_groups.items():
+            # Prefer rated bands when computing tag-level relative weakness
+            rated_cells = [c for c in tag_cells if c.rating_band != "unrated"]
+            eval_cells = rated_cells if rated_cells else tag_cells
+
+            eval_att = sum(c.attempted for c in eval_cells)
+            weighted_delta = sum(
+                (c.weakness_score - band_baseline.get(c.rating_band, c.weakness_score))
+                * c.attempted
+                for c in eval_cells
+            ) / max(1, eval_att)
+            tag_shrink = eval_att / (eval_att + 3.0)
+            tag_rel = round(max(0.0, min(100.0, 50.0 + tag_shrink * weighted_delta * 2.8)), 1)
+
+            total_att = sum(c.attempted for c in tag_cells)
+            total_sol = sum(c.solved for c in tag_cells)
+            total_wa = sum(c.wa_cnt for c in tag_cells)
+            total_tle = sum(c.tle_cnt for c in tag_cells)
+            total_re = sum(c.re_cnt for c in tag_cells)
+            total_mle = sum(c.mle_cnt for c in tag_cells)
+
+            # Pick the band where this tag underperforms the most relative to band baseline
+            weakest_cell = max(
+                eval_cells,
+                key=lambda c: (c.relative_weakness, c.attempted, c.weakness_score),
+            )
+
+            tag_summaries.append(
+                TagWeaknessSummary(
+                    tag=tag,
+                    relative_score=tag_rel,
+                    solved=total_sol,
+                    attempted=total_att,
+                    solve_rate_pct=round((total_sol / max(1, total_att)) * 100.0, 1),
+                    dominant_verdict=_dominant_verdict(total_wa, total_tle, total_re, total_mle),  # type: ignore[arg-type]
+                    weakest_band=weakest_cell.rating_band,
+                )
+            )
+
+        tag_summaries.sort(key=lambda s: (-s.relative_score, -s.attempted, s.tag))
+        sorted_tags = [s.tag for s in tag_summaries]
 
         return SubmissionHeatmapResponse(
             handle=clean_handle,
@@ -794,6 +861,7 @@ def get_submission_heatmap(
             total_solved_unique=total_solved_unique,
             rating_bands=RATING_BAND_ORDER,
             tags=sorted_tags,
+            tag_summaries=tag_summaries,
             cells=cells,
         )
     finally:
@@ -2281,6 +2349,32 @@ def list_upcoming_contests(
     except SyncError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     return UpcomingContestsResponse(**result)
+
+
+@app.get("/rating-predictor/contests", response_model=list[RecentContestResponse])
+def get_predictor_contests(
+    limit: int = Query(default=15, ge=1, le=50),
+    force: bool = Query(default=False),
+    cf_client: CodeforcesClient = Depends(get_cf_client),
+) -> list[RecentContestResponse]:
+    try:
+        contests = list_recent_contests(cf_client=cf_client, limit=limit, force=force)
+    except SyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return [RecentContestResponse(**c) for c in contests]
+
+
+@app.get("/rating-predictor/predict", response_model=RatingPredictionResponse)
+def get_rating_prediction(
+    contest_id: int = Query(..., ge=1),
+    handle: str = Query(..., min_length=1, max_length=64),
+    cf_client: CodeforcesClient = Depends(get_cf_client),
+) -> RatingPredictionResponse:
+    try:
+        result = predict_contest_rating(contest_id=contest_id, handle=handle, cf_client=cf_client)
+    except SyncError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return RatingPredictionResponse(**result)
 
 
 @app.get("/integrations/companion/status", response_model=CompanionStatusResponse)

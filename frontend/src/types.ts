@@ -266,8 +266,19 @@ export interface SubmissionHeatmapCell {
   smoothed_error: number;
   weakness_score: number;
   submission_weakness_score: number;
+  relative_weakness: number;
   dominant_verdict: DominantVerdict | null;
   confidence: "low" | "medium" | "high";
+}
+
+export interface TagWeaknessSummary {
+  tag: string;
+  relative_score: number;
+  solved: number;
+  attempted: number;
+  solve_rate_pct: number;
+  dominant_verdict: DominantVerdict | null;
+  weakest_band: RatingBand;
 }
 
 export interface SubmissionHeatmapResponse {
@@ -282,6 +293,7 @@ export interface SubmissionHeatmapResponse {
   total_solved_unique: number;
   rating_bands: RatingBand[];
   tags: string[];
+  tag_summaries: TagWeaknessSummary[];
   cells: SubmissionHeatmapCell[];
 }
 
@@ -576,4 +588,43 @@ export interface UpcomingContestsResponse {
   contests: UpcomingContest[];
   cached: boolean;
   fetched_at: string;
+}
+
+export interface RecentContest {
+  id: number;
+  name: string;
+  phase: string;
+  start_time_seconds: number;
+  start_time_iso: string;
+  duration_seconds: number;
+  url: string;
+}
+
+export interface NearbyRatingPrediction {
+  rank: number;
+  handle: string;
+  points: number;
+  old_rating: number;
+  predicted_delta: number;
+  predicted_new_rating: number;
+  is_target: boolean;
+}
+
+export interface RatingPrediction {
+  contest_id: number;
+  contest_name: string;
+  phase: string;
+  handle: string;
+  rank: number;
+  points: number;
+  penalty: number;
+  total_participants: number;
+  old_rating: number;
+  predicted_delta: number;
+  predicted_new_rating: number;
+  seed: number;
+  performance: number;
+  is_new_user: boolean;
+  is_official: boolean;
+  nearby_standings: NearbyRatingPrediction[];
 }

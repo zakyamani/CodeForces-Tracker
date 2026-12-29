@@ -3,8 +3,6 @@ import {
   ApiError,
   COMPANION_STREAM_URL,
   fetchAnalyticsSummary,
-  fetchCompanionStatus,
-  fetchHealth,
   fetchItems,
   fetchQueue,
   fetchRecommendations,
@@ -19,6 +17,7 @@ import { MiniMashupPanel } from "./components/MiniMashupPanel";
 import { NotesLogTab } from "./components/NotesLogTab";
 import { ProblemList } from "./components/ProblemList";
 import { QuickAddForm } from "./components/QuickAddForm";
+import { RatingPredictorTab } from "./components/RatingPredictorTab";
 import { RecommendTab } from "./components/RecommendTab";
 import { SyncBar } from "./components/SyncBar";
 import { TodayTab } from "./components/TodayTab";
@@ -28,7 +27,6 @@ import {
   RATING_BAND_RANGES,
   type AnalyticsSummary as AnalyticsSummaryData,
   type CompanionProblemEvent,
-  type CompanionStatus,
   type DailyQueue as DailyQueueData,
   type ItemFilters,
   type ProblemHint,
@@ -46,11 +44,70 @@ interface CompanionBatchToast {
   lastName: string;
 }
 
-type ConnectionState = "checking" | "connected" | "offline";
-type ActiveTab = "today" | "diagnose" | "recommend" | "queue" | "items" | "notes";
+type ActiveTab =
+  | "today"
+  | "diagnose"
+  | "recommend"
+  | "queue"
+  | "items"
+  | "rating"
+  | "notes";
+
+const TAB_PATHS: Record<ActiveTab, string> = {
+  today: "/",
+  diagnose: "/diagnose",
+  recommend: "/recommend",
+  queue: "/queue",
+  items: "/problems",
+  rating: "/rating",
+  notes: "/notes",
+};
+
+function getTabFromPath(pathname: string): ActiveTab {
+  const clean = pathname.replace(/\/+$/, "") || "/";
+  switch (clean) {
+    case "/diagnose":
+      return "diagnose";
+    case "/recommend":
+      return "recommend";
+    case "/queue":
+      return "queue";
+    case "/problems":
+      return "items";
+    case "/rating":
+      return "rating";
+    case "/notes":
+      return "notes";
+    default:
+      return "today";
+  }
+}
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("today");
+  const [activeTab, setActiveTabState] = useState<ActiveTab>(() =>
+    getTabFromPath(window.location.pathname)
+  );
+
+  const navigateToTab = useCallback((tab: ActiveTab, replace = false) => {
+    setActiveTabState(tab);
+    const targetPath = TAB_PATHS[tab];
+    if (window.location.pathname !== targetPath) {
+      if (replace) {
+        window.history.replaceState(null, "", targetPath);
+      } else {
+        window.history.pushState(null, "", targetPath);
+      }
+    }
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, []);
+
+  useEffect(() => {
+    function handlePopState() {
+      setActiveTabState(getTabFromPath(window.location.pathname));
+    }
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
   const [items, setItems] = useState<UpsolveItem[]>([]);
   const [filters, setFilters] = useState<ItemFilters>(EMPTY_FILTERS);
   const [rangeError, setRangeError] = useState<string | null>(null);
@@ -59,42 +116,33 @@ export function App() {
   const [recs, setRecs] = useState<RecommendationListResponse | null>(null);
   const [generatingRecs, setGeneratingRecs] = useState(false);
   const [syncState, setSyncState] = useState<SyncState | null>(null);
-  const [companionStatus, setCompanionStatus] = useState<CompanionStatus | null>(null);
   const [companionToast, setCompanionToast] = useState<CompanionBatchToast | null>(null);
   const [lastReview, setLastReview] = useState<ReviewResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [itemsLoading, setItemsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [connection, setConnection] = useState<ConnectionState>("checking");
   const toastTimerRef = useRef<number | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [health, itemList, queueData, summaryData, latestSync, compStatus, recData] =
+      const [itemList, queueData, summaryData, latestSync, recData] =
         await Promise.all([
-          fetchHealth(),
           fetchItems(filters),
           fetchQueue(),
           fetchAnalyticsSummary(),
           fetchSyncState(),
-          fetchCompanionStatus().catch(() => null),
           fetchRecommendations().catch(() => null),
         ]);
-      setConnection(health.status === "ok" ? "connected" : "offline");
       setItems(itemList);
       setQueue(queueData);
       setSummary(summaryData);
       setSyncState(latestSync);
-      if (compStatus) {
-        setCompanionStatus(compStatus);
-      }
       if (recData) {
         setRecs(recData);
       }
     } catch (err) {
-      setConnection("offline");
       if (err instanceof ApiError) {
         setError(err.message);
       } else {
@@ -149,7 +197,6 @@ export function App() {
     if (recData) {
       setRecs(recData);
     }
-    setConnection("connected");
   }, [filters]);
 
   const handleGenerateRecs = useCallback(async () => {
@@ -169,27 +216,9 @@ export function App() {
     }
     const source = new EventSource(COMPANION_STREAM_URL);
 
-    source.addEventListener("connected", (event) => {
-      try {
-        const statusData = JSON.parse((event as MessageEvent).data) as CompanionStatus;
-        setCompanionStatus(statusData);
-      } catch {
-        // ignore malformed status payloads
-      }
-    });
-
     source.addEventListener("problem", (event) => {
       try {
         const payload = JSON.parse((event as MessageEvent).data) as CompanionProblemEvent;
-        setCompanionStatus((prev) =>
-          prev
-            ? {
-                ...prev,
-                last_captured_at: payload.captured_at,
-                total_captured: prev.total_captured + 1,
-              }
-            : prev
-        );
         setCompanionToast((prev) => {
           if (prev && prev.batchId === payload.batch_id) {
             return {
@@ -271,10 +300,10 @@ export function App() {
         min_rating: range.min,
         max_rating: range.max,
       };
-      setActiveTab("items");
+      navigateToTab("items");
       void applyFilters(nextFilters);
     },
-    [applyFilters]
+    [applyFilters, navigateToTab]
   );
 
   return (
@@ -283,68 +312,17 @@ export function App() {
         <div className="mx-auto max-w-5xl px-4 sm:px-6">
           {/* Minimal single-row utility bar */}
           <div className="flex flex-col gap-2.5 py-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                <img
-                  src="/logo.svg"
-                  alt=""
-                  width={22}
-                  height={22}
-                  className="h-[22px] w-[22px] shrink-0"
-                />
-                <h1 className="text-sm font-semibold tracking-tight text-ink-primary">
-                  CF Upsolve
-                </h1>
-              </div>
-              <span className="text-border-strong" aria-hidden="true">
-                /
-              </span>
-              <div className="flex items-center gap-3 font-mono text-[11px] text-ink-muted">
-                <span
-                  aria-live="polite"
-                  title={
-                    connection === "connected"
-                      ? "SQLite database connected"
-                      : connection === "checking"
-                        ? "Checking API..."
-                        : "API offline"
-                  }
-                  className="inline-flex items-center gap-1.5"
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      connection === "connected"
-                        ? "bg-accent"
-                        : connection === "checking"
-                          ? "bg-amber-400"
-                          : "bg-red-400"
-                    }`}
-                  />
-                  <span>{connection === "offline" ? "Offline" : "Local"}</span>
-                </span>
-
-                {companionStatus && (
-                  <span
-                    title={
-                      companionStatus.running
-                        ? `Competitive Companion active on 127.0.0.1:${companionStatus.port}`
-                        : companionStatus.last_error || "Competitive Companion stopped"
-                    }
-                    className="inline-flex items-center gap-1.5"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        companionStatus.running ? "bg-accent" : "bg-ink-muted"
-                      }`}
-                    />
-                    <span>
-                      {companionStatus.running ? `:${companionStatus.port}` : "off"}
-                    </span>
-                  </span>
-                )}
-              </div>
+            <div className="flex items-center gap-2">
+              <img
+                src="/logo.svg"
+                alt=""
+                width={22}
+                height={22}
+                className="h-[22px] w-[22px] shrink-0"
+              />
+              <h1 className="text-sm font-semibold tracking-tight text-ink-primary">
+                CF Tracker
+              </h1>
             </div>
 
             <SyncBar syncState={syncState} onSynced={handleSynced} />
@@ -357,7 +335,7 @@ export function App() {
           >
             {(
               [
-                { id: "today", label: "Today", badge: null },
+                { id: "today", label: "Home", badge: null },
                 { id: "diagnose", label: "Diagnose", badge: null },
                 {
                   id: "recommend",
@@ -376,18 +354,29 @@ export function App() {
                   label: "Problems",
                   badge: String(summary ? summary.total_items : items.length),
                 },
+                { id: "rating", label: "Rating", badge: null },
                 { id: "notes", label: "Notes & Log", badge: null },
               ] as const
             ).map((tab) => {
               const isActive = activeTab === tab.id;
+              const href = TAB_PATHS[tab.id];
               return (
-                <button
+                <a
                   key={tab.id}
-                  type="button"
+                  href={href}
                   aria-current={isActive ? "page" : undefined}
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    window.scrollTo({ top: 0, behavior: "instant" });
+                  onClick={(event) => {
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey ||
+                      event.button !== 0
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    navigateToTab(tab.id);
                   }}
                   className={`relative inline-flex min-h-11 shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 py-2.5 text-sm font-medium transition-colors ${
                     isActive
@@ -405,7 +394,7 @@ export function App() {
                       {tab.badge}
                     </span>
                   )}
-                </button>
+                </a>
               );
             })}
           </nav>
@@ -446,9 +435,9 @@ export function App() {
             recs={recs}
             generating={generatingRecs}
             onGenerateRecs={handleGenerateRecs}
-            onGoToQueue={() => setActiveTab("queue")}
-            onGoToRecommend={() => setActiveTab("recommend")}
-            onGoToDiagnose={() => setActiveTab("diagnose")}
+            onGoToQueue={() => navigateToTab("queue")}
+            onGoToRecommend={() => navigateToTab("recommend")}
+            onGoToDiagnose={() => navigateToTab("diagnose")}
             onTargetUpdated={(targetRating) =>
               setSyncState((prev) =>
                 prev ? { ...prev, target_rating: targetRating } : prev
@@ -462,7 +451,7 @@ export function App() {
               generating={generatingRecs}
               onGenerate={handleGenerateRecs}
               onActionDone={refreshAllData}
-              onGoToDiagnose={() => setActiveTab("diagnose")}
+              onGoToDiagnose={() => navigateToTab("diagnose")}
             />
             <MiniMashupPanel
               availableTags={summary?.available_tags ?? []}
@@ -483,7 +472,7 @@ export function App() {
             }}
             onHintsUpdated={handleQueueHintsUpdated}
             onItemUpdated={refreshAllData}
-            onSwitchToItems={() => setActiveTab("items")}
+            onSwitchToItems={() => navigateToTab("items")}
             onPromotedMastered={refreshAllData}
             onCapUpdated={refreshAllData}
           />
@@ -495,6 +484,8 @@ export function App() {
             />
             <DiagnosticsPanels onCatalogSynced={refreshAllData} />
           </>
+        ) : activeTab === "rating" ? (
+          <RatingPredictorTab defaultHandle={syncState?.handle ?? ""} />
         ) : activeTab === "notes" ? (
           <NotesLogTab />
         ) : (
