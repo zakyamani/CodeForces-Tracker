@@ -1,0 +1,666 @@
+/* Refined dark mode for Codeforces (scoped to html.cfu-dark-mode) */
+html.cfu-dark-mode,
+html.cfu-dark-mode body {
+  color-scheme: dark;
+  background-color: #0e0f12 !important;
+  background-image: none !important;
+  color: #e4e4e7 !important;
+}
+
+html.cfu-dark-mode #body,
+html.cfu-dark-mode #pageContent,
+html.cfu-dark-mode #sidebar,
+html.cfu-dark-mode .content-with-sidebar {
+  background-color: transparent !important;
+  background-image: none !important;
+  color: #e4e4e7 !important;
+}
+
+/* Remove white holiday/logo background on header logo */
+html.cfu-dark-mode #header {
+  background-color: transparent !important;
+  background-image: none !important;
+  border-color: #262a33 !important;
+}
+
+html.cfu-dark-mode #header a img[src*="codeforces-logo"],
+html.cfu-dark-mode #header a img[src*="codeforces-sponsored"],
+html.cfu-dark-mode #header a img[alt="Codeforces"] {
+  filter: invert(0.945) hue-rotate(180deg) brightness(1.05);
+  border-radius: 6px;
+}
+
+/* Links */
+html.cfu-dark-mode a {
+  color: #7ab8ff;
+}
+
+html.cfu-dark-mode a:hover {
+  color: #a8d1ff;
+}
+
+html.cfu-dark-mode a.rated-user,
+html.cfu-dark-mode .rated-user {
+  text-decoration: none;
+}
+
+/* Navigation bars */
+html.cfu-dark-mode .menu-box,
+html.cfu-dark-mode .second-level-menu {
+  background-color: #15171c !important;
+  background-image: none !important;
+  border: 1px solid #262a33 !important;
+  border-radius: 6px;
+}
+
+html.cfu-dark-mode .main-menu-list li a,
+html.cfu-dark-mode .second-level-menu-list li a {
+  color: #c8cdd8 !important;
+}
+
+html.cfu-dark-mode .main-menu-list li a:hover,
+html.cfu-dark-mode .second-level-menu-list li a:hover {
+  color: #ffffff !important;
+  background-color: #1e2128 !important;
+}
+
+html.cfu-dark-mode h1,
+html.cfu-dark-mode h2,
+html.cfu-dark-mode h3,
+html.cfu-dark-mode h4,
+html.cfu-dark-mode h5,
+html.cfu-dark-mode h6,
+html.cfu-dark-mode dt,
+html.cfu-dark-mode label,
+html.cfu-dark-mode legend {
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .main-menu-list li.current a,
+html.cfu-dark-mode .second-level-menu-list li.current a {
+  color: #ffffff !important;
+  border-bottom-color: #4ade80 !important;
+}
+
+html.cfu-dark-mode .second-level-menu-list li.backLava,
+html.cfu-dark-mode .second-level-menu-list li.backLava *,
+html.cfu-dark-mode .second-level-menu-list li.selectedLava,
+html.cfu-dark-mode .second-level-menu-list li.selectedLava *,
+html.cfu-dark-mode .second-level-menu-list li.back,
+html.cfu-dark-mode .second-level-menu-list li.back * {
+  background-color: #232732 !important;
+  background-image: none !important;
+  border-color: #353b47 !important;
+  color: #ffffff !important;
+  border-radius: 4px;
+}
+
+/* Sidebar lists & API/Help/Edu TOC menus */
+html.cfu-dark-mode .sidebar-menu ul li,
+html.cfu-dark-mode .sidebox ul li {
+  background-color: transparent !important;
+  border-color: #262a33 !important;
+  color: #d4d8e2 !important;
+}
+
+html.cfu-dark-mode .sidebar-menu ul li a,
+html.cfu-dark-mode .sidebox ul li a:not(.rated-user) {
+  color: #c8cdd8 !important;
+  background-color: transparent !important;
+}
+
+html.cfu-dark-mode .sidebar-menu ul li:hover,
+html.cfu-dark-mode .sidebar-menu ul li.active,
+html.cfu-dark-mode .sidebar-menu ul li a:hover,
+html.cfu-dark-mode .sidebox ul li a:not(.rated-user):hover {
+  background-color: #232732 !important;
+  border-color: #353b47 !important;
+  color: #ffffff !important;
+}
+
+html.cfu-dark-mode .rtable th a,
+html.cfu-dark-mode .rtable td a.contest-link,
+html.cfu-dark-mode #sidebar .rtable a {
+  color: #7ab8ff !important;
+}
+
+/* Roundboxes, sideboxes, blog cards */
+html.cfu-dark-mode .roundbox {
+  background-color: #15171c !important;
+  background-image: none !important;
+  border: 1px solid #262a33 !important;
+  border-radius: 8px !important;
+  color: #e4e4e7 !important;
+  box-shadow: none !important;
+}
+
+html.cfu-dark-mode .roundbox-lt,
+html.cfu-dark-mode .roundbox-rt,
+html.cfu-dark-mode .roundbox-lb,
+html.cfu-dark-mode .roundbox-rb {
+  display: none !important;
+}
+
+html.cfu-dark-mode .caption.titled,
+html.cfu-dark-mode .roundbox .caption,
+html.cfu-dark-mode .datatable > div:first-child {
+  background-color: #1b1e25 !important;
+  background-image: none !important;
+  border-bottom: 1px solid #262a33 !important;
+  color: #f4f4f5 !important;
+  border-radius: 7px 7px 0 0;
+}
+
+html.cfu-dark-mode .bottom-links {
+  background-color: #1b1e25 !important;
+  border-top: 1px solid #262a33 !important;
+  color: #a1a8b8 !important;
+}
+
+html.cfu-dark-mode .bottom-links a {
+  color: #7ab8ff !important;
+}
+
+/* Typography & blog post readability */
+html.cfu-dark-mode .topic,
+html.cfu-dark-mode .ttypography,
+html.cfu-dark-mode .comment,
+html.cfu-dark-mode .comment-table,
+html.cfu-dark-mode .spoiler-content,
+html.cfu-dark-mode .alert,
+html.cfu-dark-mode .notice,
+html.cfu-dark-mode .info,
+html.cfu-dark-mode .meta {
+  background-color: transparent !important;
+  color: #d9dde6 !important;
+}
+
+html.cfu-dark-mode .topic .title,
+html.cfu-dark-mode .topic .title p,
+html.cfu-dark-mode .topic .title a {
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .topic .title a:hover {
+  color: #7ab8ff !important;
+}
+
+html.cfu-dark-mode .ttypography h1,
+html.cfu-dark-mode .ttypography h2,
+html.cfu-dark-mode .ttypography h3,
+html.cfu-dark-mode .ttypography h4,
+html.cfu-dark-mode .ttypography h5,
+html.cfu-dark-mode .ttypography h6,
+html.cfu-dark-mode .ttypography strong,
+html.cfu-dark-mode .ttypography b {
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .ttypography p,
+html.cfu-dark-mode .ttypography li,
+html.cfu-dark-mode .ttypography div {
+  color: #d4d8e2;
+}
+
+html.cfu-dark-mode .ttypography [style*="color: black"],
+html.cfu-dark-mode .ttypography [style*="color:#000"],
+html.cfu-dark-mode .ttypography [style*="color: #000"],
+html.cfu-dark-mode .ttypography [style*="color: rgb(0, 0, 0)"] {
+  color: #f4f4f5 !important;
+}
+
+/* Override black background sections inside blog posts */
+html.cfu-dark-mode .ttypography blockquote,
+html.cfu-dark-mode .spoiler {
+  background-color: #1b1e25 !important;
+  border-color: #2f3440 !important;
+  color: #d9dde6 !important;
+}
+
+/* Problem statements & sample tests */
+html.cfu-dark-mode .problem-statement {
+  background-color: transparent !important;
+  color: #e4e4e7 !important;
+}
+
+html.cfu-dark-mode .problem-statement .header .title {
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .problem-statement .header .time-limit,
+html.cfu-dark-mode .problem-statement .header .memory-limit,
+html.cfu-dark-mode .problem-statement .header .input-file,
+html.cfu-dark-mode .problem-statement .header .output-file {
+  color: #a1a8b8 !important;
+}
+
+html.cfu-dark-mode .problem-statement .sample-tests .input,
+html.cfu-dark-mode .problem-statement .sample-tests .output,
+html.cfu-dark-mode .problem-statement .sample-tests .title {
+  background-color: #1b1e25 !important;
+  border-color: #2f3440 !important;
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .problem-statement .sample-tests pre,
+html.cfu-dark-mode pre,
+html.cfu-dark-mode code {
+  background-color: #0e0f12 !important;
+  color: #e4e4e7 !important;
+  border-color: #2a2e38 !important;
+}
+
+html.cfu-dark-mode .test-example-line-even {
+  background-color: #15171c !important;
+}
+
+html.cfu-dark-mode .test-example-line-odd {
+  background-color: #1b1e25 !important;
+}
+
+html.cfu-dark-mode .input-output-copier {
+  background-color: #262a33 !important;
+  border-color: #3f4654 !important;
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .tag-box {
+  background-color: #1b1e25 !important;
+  border-color: #2f3440 !important;
+  color: #d4d8e2 !important;
+}
+
+/* Tables (Top rated, Standings, Problemset, Submissions) */
+html.cfu-dark-mode .datatable,
+html.cfu-dark-mode .rtable {
+  background-color: #15171c !important;
+  border-color: #262a33 !important;
+}
+
+html.cfu-dark-mode table,
+html.cfu-dark-mode table th,
+html.cfu-dark-mode table td {
+  border-color: #262a33 !important;
+}
+
+html.cfu-dark-mode table th,
+html.cfu-dark-mode .dark {
+  background-color: #1b1e25 !important;
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode table tr,
+html.cfu-dark-mode table td {
+  background-color: #15171c !important;
+  color: #d9dde6 !important;
+}
+
+html.cfu-dark-mode table tr:nth-child(even) td {
+  background-color: #181b21 !important;
+}
+
+html.cfu-dark-mode .problems td.accepted-problem,
+html.cfu-dark-mode tr.accepted-problem td {
+  background-color: #10261b !important;
+}
+
+html.cfu-dark-mode .problems td.rejected-problem,
+html.cfu-dark-mode tr.rejected-problem td {
+  background-color: #2b1518 !important;
+}
+
+/* Sidebar minor borders & info text */
+html.cfu-dark-mode .personal-sidebar,
+html.cfu-dark-mode .sidebox,
+html.cfu-dark-mode .rtable,
+html.cfu-dark-mode .titled {
+  background-color: transparent !important;
+  color: #d9dde6 !important;
+}
+
+html.cfu-dark-mode .smaller,
+html.cfu-dark-mode .small,
+html.cfu-dark-mode .left-meta,
+html.cfu-dark-mode .right-meta {
+  color: #9ba3b4 !important;
+}
+
+/* Form controls */
+html.cfu-dark-mode input,
+html.cfu-dark-mode select,
+html.cfu-dark-mode textarea {
+  background-color: #0e0f12 !important;
+  color: #f4f4f5 !important;
+  border: 1px solid #353b47 !important;
+  border-radius: 4px;
+}
+
+html.cfu-dark-mode input.search {
+  background-color: #1b1e25 !important;
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode input[type="submit"],
+html.cfu-dark-mode input[type="button"],
+html.cfu-dark-mode button:not(.cfu-btn) {
+  background-color: #1e222b;
+  color: #f4f4f5;
+  border-color: #353b47;
+}
+
+/* Verdicts */
+html.cfu-dark-mode .verdict-accepted {
+  color: #4ade80 !important;
+}
+
+html.cfu-dark-mode .verdict-rejected,
+html.cfu-dark-mode .verdict-failed {
+  color: #f87171 !important;
+}
+
+html.cfu-dark-mode .verdict-waiting {
+  color: #a1a8b8 !important;
+}
+
+/* Codeforces rank colors tuned for dark charcoal */
+html.cfu-dark-mode .user-gray {
+  color: #a1a1aa !important;
+}
+
+html.cfu-dark-mode .user-green {
+  color: #3cd070 !important;
+}
+
+html.cfu-dark-mode .user-cyan {
+  color: #03c9ba !important;
+}
+
+html.cfu-dark-mode .user-blue {
+  color: #60a5fa !important;
+}
+
+html.cfu-dark-mode .user-violet {
+  color: #d07aff !important;
+}
+
+html.cfu-dark-mode .user-orange {
+  color: #fb923c !important;
+}
+
+html.cfu-dark-mode .user-red,
+html.cfu-dark-mode .user-legendary {
+  color: #ff4d4d !important;
+}
+
+html.cfu-dark-mode .user-legendary::first-letter {
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .user-black,
+html.cfu-dark-mode .user-admin {
+  color: #f4f4f5 !important;
+  font-weight: 700;
+}
+
+/* MathJax 2/3 & legacy LaTeX formula images readability */
+html.cfu-dark-mode .MathJax,
+html.cfu-dark-mode .MathJax *,
+html.cfu-dark-mode .MathJax_Display,
+html.cfu-dark-mode .MathJax_Display *,
+html.cfu-dark-mode .mjx-chtml,
+html.cfu-dark-mode .mjx-chtml *,
+html.cfu-dark-mode mjx-container,
+html.cfu-dark-mode mjx-container *,
+html.cfu-dark-mode .math,
+html.cfu-dark-mode .math *,
+html.cfu-dark-mode .tex-span,
+html.cfu-dark-mode .tex-span *,
+html.cfu-dark-mode .tex-font-style-it,
+html.cfu-dark-mode .tex-font-style-bf,
+html.cfu-dark-mode .tex-font-style-tt {
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .MathJax_SVG svg,
+html.cfu-dark-mode .MathJax_SVG svg path,
+html.cfu-dark-mode mjx-container svg,
+html.cfu-dark-mode mjx-container svg path {
+  color: #f4f4f5 !important;
+  fill: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode img.tex-formula,
+html.cfu-dark-mode .tex-graphics-inline {
+  filter: invert(0.92) brightness(1.1);
+}
+
+/* Profile Rating Graph & Activity Heatmap */
+html.cfu-dark-mode #usersRatingGraphPlaceholder canvas {
+  filter: brightness(0.72) contrast(1.12) saturate(0.88);
+  border-radius: 4px;
+}
+
+html.cfu-dark-mode #usersRatingGraphPlaceholder .tickLabel {
+  color: #9ba3b4 !important;
+}
+
+html.cfu-dark-mode #usersRatingGraphPlaceholder .legend > div {
+  background-color: #15171c !important;
+  opacity: 0.92 !important;
+}
+
+html.cfu-dark-mode #usersRatingGraphPlaceholder .legend table,
+html.cfu-dark-mode #usersRatingGraphPlaceholder .legend td {
+  background-color: transparent !important;
+  color: #f4f4f5 !important;
+  border-color: transparent !important;
+}
+
+html.cfu-dark-mode #userActivityGraph rect[fill="#EBEDF0"],
+html.cfu-dark-mode #userActivityGraph rect[fill="#ebedf0"],
+html.cfu-dark-mode #userActivityGraph rect[fill="#EEEEEE"],
+html.cfu-dark-mode #userActivityGraph rect[fill="#eeeeee"],
+html.cfu-dark-mode #userActivityGraph rect[fill="#FFFFFF"],
+html.cfu-dark-mode #userActivityGraph rect[fill="#ffffff"],
+html.cfu-dark-mode #userActivityGraph rect[fill="white"],
+html.cfu-dark-mode #userActivityGraph rect[fill="rgb(235, 237, 240)"] {
+  fill: #1f232c !important;
+}
+
+html.cfu-dark-mode #userActivityGraph rect {
+  stroke: #15171c !important;
+}
+
+html.cfu-dark-mode #userActivityGraph text {
+  fill: #9ba3b4 !important;
+}
+
+html.cfu-dark-mode ._UserActivityFrame_footer,
+html.cfu-dark-mode ._UserActivityFrame_counterValue {
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode ._UserActivityFrame_counterDescription {
+  color: #9ba3b4 !important;
+}
+
+/* Tooltips, modals (source code viewer, facebox), pagination, code viewer */
+html.cfu-dark-mode #tooltip,
+html.cfu-dark-mode .tooltip,
+html.cfu-dark-mode #facebox .content,
+html.cfu-dark-mode #facebox .popup,
+html.cfu-dark-mode .ui-dialog,
+html.cfu-dark-mode .ui-dialog-content {
+  background-color: #15171c !important;
+  border-color: #2f3440 !important;
+  color: #e4e4e7 !important;
+}
+
+html.cfu-dark-mode pre.prettyprint,
+html.cfu-dark-mode .prettyprint,
+html.cfu-dark-mode .program-source-text {
+  background-color: #0e0f12 !important;
+  border-color: #262a33 !important;
+  color: #e4e4e7 !important;
+}
+
+html.cfu-dark-mode .prettyprint .pln { color: #e4e4e7 !important; }
+html.cfu-dark-mode .prettyprint .kwd { color: #93c5fd !important; }
+html.cfu-dark-mode .prettyprint .str { color: #86efac !important; }
+html.cfu-dark-mode .prettyprint .com { color: #71717a !important; }
+html.cfu-dark-mode .prettyprint .typ { color: #fcd34d !important; }
+html.cfu-dark-mode .prettyprint .lit { color: #f9a8d4 !important; }
+html.cfu-dark-mode .prettyprint .pun { color: #a1a8b8 !important; }
+
+html.cfu-dark-mode .page-index,
+html.cfu-dark-mode .pagination span,
+html.cfu-dark-mode .pagination a {
+  background-color: #15171c !important;
+  border-color: #262a33 !important;
+  color: #d4d8e2 !important;
+}
+
+html.cfu-dark-mode .page-index.active {
+  background-color: #262a33 !important;
+  color: #ffffff !important;
+}
+
+html.cfu-dark-mode .datatable .lt,
+html.cfu-dark-mode .datatable .rt,
+html.cfu-dark-mode .datatable .lb,
+html.cfu-dark-mode .datatable .rb,
+html.cfu-dark-mode .datatable .ilt,
+html.cfu-dark-mode .datatable .irt,
+html.cfu-dark-mode .datatable .ilb,
+html.cfu-dark-mode .datatable .irb {
+  display: none !important;
+}
+
+/* Custom dropdowns, multiselects, autocomplete (Past contests filter, Tag filter, etc.) */
+html.cfu-dark-mode .select2-container--default .select2-selection--single,
+html.cfu-dark-mode .select2-container--default .select2-selection--multiple,
+html.cfu-dark-mode .select2-dropdown,
+html.cfu-dark-mode .select2-results__option,
+html.cfu-dark-mode .chosen-container-single .chosen-single,
+html.cfu-dark-mode .chosen-container-multi .chosen-choices,
+html.cfu-dark-mode .chosen-container .chosen-drop,
+html.cfu-dark-mode .ms-choice,
+html.cfu-dark-mode .ms-drop,
+html.cfu-dark-mode .ms-drop ul,
+html.cfu-dark-mode .ms-drop li,
+html.cfu-dark-mode .ms-drop li label,
+html.cfu-dark-mode .ui-multiselect,
+html.cfu-dark-mode .ui-multiselect-menu,
+html.cfu-dark-mode .ui-multiselect-checkboxes,
+html.cfu-dark-mode .ui-multiselect-checkboxes li,
+html.cfu-dark-mode .ui-multiselect-checkboxes label,
+html.cfu-dark-mode .selectize-input,
+html.cfu-dark-mode .selectize-dropdown,
+html.cfu-dark-mode .selectize-dropdown .option,
+html.cfu-dark-mode .vscomp-toggle-button,
+html.cfu-dark-mode .vscomp-dropbox,
+html.cfu-dark-mode .vscomp-option,
+html.cfu-dark-mode .ac_results,
+html.cfu-dark-mode .ac_results li,
+html.cfu-dark-mode .ui-autocomplete,
+html.cfu-dark-mode .ui-menu,
+html.cfu-dark-mode .ui-menu-item,
+html.cfu-dark-mode .ui-menu-item-wrapper,
+html.cfu-dark-mode .ui-widget-content,
+html.cfu-dark-mode .dropdown-menu,
+html.cfu-dark-mode .comboTreeInputBox,
+html.cfu-dark-mode .comboTreeDropDownContainer,
+html.cfu-dark-mode .comboTreeDropDownContainer ul,
+html.cfu-dark-mode .comboTreeDropDownContainer li {
+  background-color: #15171c !important;
+  background-image: none !important;
+  border-color: #2f3440 !important;
+  color: #e4e4e7 !important;
+}
+
+html.cfu-dark-mode .select2-results__option--highlighted,
+html.cfu-dark-mode .ms-drop li:hover,
+html.cfu-dark-mode .ms-drop li.selected,
+html.cfu-dark-mode .ui-multiselect-checkboxes label:hover,
+html.cfu-dark-mode .selectize-dropdown .active,
+html.cfu-dark-mode .vscomp-option:hover,
+html.cfu-dark-mode .vscomp-option.focused,
+html.cfu-dark-mode .ac_results .ac_over,
+html.cfu-dark-mode .ui-menu-item-wrapper.ui-state-active,
+html.cfu-dark-mode .comboTreeDropDownContainer li span:hover {
+  background-color: #232732 !important;
+  color: #ffffff !important;
+}
+
+html.cfu-dark-mode .ms-choice > span.placeholder,
+html.cfu-dark-mode .select2-selection__placeholder,
+html.cfu-dark-mode .vscomp-value {
+  color: #a1a8b8 !important;
+}
+
+/* Standings highlights, CodeMirror/Ace editors, Catalog, Edu, Calendar */
+html.cfu-dark-mode tr.highlighted-row td,
+html.cfu-dark-mode tr.highlighted-row th,
+html.cfu-dark-mode .standings tr.highlighted-row td {
+  background-color: #1d2838 !important;
+}
+
+html.cfu-dark-mode .cell-accepted,
+html.cfu-dark-mode .cell-passed-system-test {
+  color: #4ade80 !important;
+}
+
+html.cfu-dark-mode .cell-rejected {
+  color: #f87171 !important;
+}
+
+html.cfu-dark-mode .CodeMirror,
+html.cfu-dark-mode .ace_editor,
+html.cfu-dark-mode .ace-tm {
+  background-color: #0e0f12 !important;
+  color: #e4e4e7 !important;
+  border-color: #262a33 !important;
+}
+
+html.cfu-dark-mode .CodeMirror-gutters,
+html.cfu-dark-mode .ace_gutter {
+  background-color: #15171c !important;
+  color: #787882 !important;
+  border-color: #262a33 !important;
+}
+
+html.cfu-dark-mode .fc-widget-header,
+html.cfu-dark-mode .fc-widget-content,
+html.cfu-dark-mode .fc-day,
+html.cfu-dark-mode .fc-toolbar {
+  background-color: #15171c !important;
+  border-color: #262a33 !important;
+  color: #e4e4e7 !important;
+}
+
+html.cfu-dark-mode .fc-today {
+  background-color: #1d2838 !important;
+}
+
+html.cfu-dark-mode .ui-button,
+html.cfu-dark-mode a.button,
+html.cfu-dark-mode .submit {
+  background-color: #1e222b !important;
+  background-image: none !important;
+  border-color: #353b47 !important;
+  color: #f4f4f5 !important;
+}
+
+html.cfu-dark-mode .ui-button:hover,
+html.cfu-dark-mode a.button:hover,
+html.cfu-dark-mode .submit:hover {
+  background-color: #2a303d !important;
+  color: #ffffff !important;
+}
+
+/* Footer */
+html.cfu-dark-mode #footer {
+  background-color: transparent !important;
+  border-top: 1px solid #262a33 !important;
+  color: #848b9c !important;
+}

@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "CF Upsolve Companion",
+  "version": "0.1.0",
+  "description": "Connects Codeforces problem pages directly to your local CF Upsolve Tracker.",
+  "permissions": ["alarms", "storage"],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*",
+    "https://codeforces.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "CF Upsolve Companion",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://codeforces.com/*"],
+      "js": ["theme.js"],
+      "css": ["darkmode.css"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://codeforces.com/problemset/problem/*/*",
+        "https://codeforces.com/contest/*/problem/*",
+        "https://codeforces.com/gym/*/problem/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}

@@ -1,0 +1,201 @@
+/* Minimalist dark panel injected into Codeforces problem sidebar */
+#cf-upsolve-widget {
+  background: #111113;
+  border: 1px solid #2d2d33;
+  border-radius: 6px;
+  color: #f4f4f5;
+  font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+  line-height: 1.45;
+  margin: 0 0 12px 0;
+  padding: 12px;
+  text-align: left;
+  box-sizing: border-box;
+}
+
+#cf-upsolve-widget * {
+  box-sizing: border-box;
+}
+
+.cfu-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #202024;
+  margin-bottom: 10px;
+}
+
+.cfu-title {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #f4f4f5;
+}
+
+.cfu-badge {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #2d2d33;
+  background: #18181b;
+  color: #a1a1aa;
+}
+
+.cfu-badge-ok {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: #0f2419;
+  color: #4ade80;
+}
+
+.cfu-badge-warn {
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(69, 26, 3, 0.6);
+  color: #fcd34d;
+}
+
+.cfu-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #a1a1aa;
+  margin-bottom: 8px;
+}
+
+.cfu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border-radius: 5px;
+  border: 1px solid #2d2d33;
+  background: #18181b;
+  color: #f4f4f5;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.cfu-btn:hover {
+  border-color: #787882;
+}
+
+.cfu-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.cfu-btn-primary {
+  background: #22c55e;
+  border-color: #22c55e;
+  color: #052e16;
+}
+
+.cfu-btn-primary:hover {
+  background: #4ade80;
+  border-color: #4ade80;
+}
+
+.cfu-btn-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.cfu-btn-sm {
+  min-height: 28px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 8px;
+}
+
+.cfu-field {
+  margin-top: 8px;
+}
+
+.cfu-field label {
+  display: block;
+  font-size: 11px;
+  color: #a1a1aa;
+  margin-bottom: 3px;
+}
+
+.cfu-field select,
+.cfu-field textarea {
+  width: 100%;
+  background: #09090b;
+  border: 1px solid #2d2d33;
+  border-radius: 4px;
+  color: #f4f4f5;
+  font-size: 11px;
+  padding: 6px 8px;
+  font-family: inherit;
+}
+
+.cfu-field textarea {
+  resize: vertical;
+  min-height: 52px;
+}
+
+.cfu-status {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #4ade80;
+}
+
+.cfu-error {
+  margin-top: 8px;
+  font-size: 11px;
+  color: #fca5a5;
+}
+
+.cfu-hint-item {
+  margin-top: 6px;
+  padding: 7px 8px;
+  border: 1px solid #202024;
+  border-radius: 4px;
+  background: #09090b;
+}
+
+.cfu-hint-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: #a1a1aa;
+}
+
+.cfu-hint-content {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #202024;
+  color: #f4f4f5;
+  font-size: 11px;
+  white-space: pre-wrap;
+}
+
+.cfu-link {
+  display: block;
+  text-align: center;
+  margin-top: 8px;
+  font-size: 11px;
+  color: #a1a1aa;
+  text-decoration: none;
+}
+
+.cfu-link:hover {
+  color: #4ade80;
+  text-decoration: underline;
+}
+
+/* Anti-spoiler tag hiding */
+.cfu-tags-hidden .tag-box {
+  display: none !important;
+}
